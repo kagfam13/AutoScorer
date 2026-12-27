@@ -1,0 +1,900 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AutoScorer camera calibration</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.45 system-ui, sans-serif; }
+    body { margin: 0; background: #10151b; color: #e8edf2; }
+    main { max-width: 1180px; margin: 0 auto; padding: 22px; }
+    h1, h2 { margin: 0 0 12px; }
+    p { color: #b8c3cd; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); gap: 18px; }
+    .panel { padding: 16px; border: 1px solid #33404b; border-radius: 10px; background: #192129; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; margin-bottom: 12px; }
+    button, select, input { border: 1px solid #536270; border-radius: 6px; padding: 8px 10px; background: #10151b; color: inherit; }
+    button { cursor: pointer; background: #254b69; }
+    button.secondary { background: #27333e; }
+    button.danger { background: #6b3434; }
+    label { display: grid; gap: 4px; color: #b8c3cd; }
+    input[type=text] { min-width: 110px; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #preview { position: relative; background: #070a0d; }
+    #camera-image { display: block; width: 100%; height: auto; cursor: crosshair; }
+    #image-points { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #board { display: block; width: min(100%, 470px); margin: 4px auto; }
+    .guide { padding: 12px; border: 1px solid #536270; border-radius: 8px; background: #111920; }
+    .guide h2 { margin: 0; }
+    .guide p { margin: 5px 0; }
+    .guide-step { color: #a6d7ff; font-weight: 700; }
+    .status { min-height: 1.5em; color: #a6d7ff; }
+    .error { color: #ff9e9e; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 6px; border-bottom: 1px solid #33404b; text-align: left; }
+    .small { font-size: 13px; color: #9eabb7; }
+    @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } main { padding: 12px; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Camera calibration</h1>
+  <p>
+    Select a camera and follow the four steps below in order. Use the printed
+    number labels to find each point; do not rely on where it appears in the
+    camera image. Click the center of the outer double wire in each named
+    segment. Coordinates are filled in automatically.
+  </p>
+  <div class="layout">
+    <section class="panel">
+      <div class="toolbar">
+        <label>Camera <select id="camera"></select></label>
+        <button id="refresh" class="secondary">Refresh snapshot</button>
+        <button id="baseline" class="secondary">Capture before-throw baseline</button>
+        <button id="baseline-all" class="secondary">Capture initial baseline for all cameras</button>
+        <a href="/test-fixtures">Record offline test fixture</a>
+      </div>
+      <div id="preview">
+        <img id="camera-image" alt="Camera snapshot">
+        <svg id="image-points" aria-hidden="true"></svg>
+      </div>
+      <p id="camera-status" class="status">Loading cameras…</p>
+      <div class="guide" aria-live="polite">
+        <p id="step-counter" class="guide-step">Step 1 of 4</p>
+        <h2 id="step-title">20 segment — top</h2>
+        <p id="step-description">Click the outer double wire at the center of the 20 segment.</p>
+        <p id="step-coordinate">Board point: X 0 mm, Y +170 mm.</p>
+      </div>
+      <div class="toolbar">
+        <button id="start-calibration" class="secondary">Start / restart steps</button>
+        <button id="undo-point" class="secondary" disabled>Undo last point</button>
+        <button id="save-calibration" disabled>Save calibration</button>
+        <button id="find-dart-candidates" class="secondary">Find dart-tip candidates</button>
+        <button id="run-tip-model" class="secondary" disabled>Predict with trained model (all cameras)</button>
+        <button id="submit-observation" class="secondary" disabled>Queue reviewed estimate for Java</button>
+        <button id="retry-observations" class="secondary" disabled>Retry queued observations</button>
+        <button id="next-dart-baseline" class="secondary" disabled>Use current board as baseline for next dart</button>
+        <button id="show-changes" class="secondary">Project changed-region candidates</button>
+        <button id="clear-calibration" class="danger">Clear saved calibration</button>
+      </div>
+      <p id="tip-model-status" class="small" role="status">Checking trained model…</p>
+      <p id="backend-delivery-status" class="small" role="status">
+        Java receives observations for review; no score is recorded from this estimate.
+      </p>
+      <p id="message" class="status" role="status"></p>
+      <table>
+        <thead><tr><th>Step</th><th>Landmark</th><th>Board point (mm)</th><th>Status</th></tr></thead>
+        <tbody id="point-list"></tbody>
+      </table>
+    </section>
+    <section class="panel">
+      <h2>Board-plane preview</h2>
+      <p class="small">
+        Green = calibration landmarks. Blue, yellow, and red = manually marked
+        points from cameras 1, 2, and 3. Purple = heuristic tip candidates.
+        Teal = trained-model tip estimates. Orange = changed-region box
+        centers; these are not dart impacts.
+      </p>
+      <svg id="board" viewBox="-190 -190 380 380" role="img" aria-label="Board coordinate preview"></svg>
+      <p id="calibration-status" class="status"></p>
+      <div class="toolbar">
+        <label>Throw / test label <input id="test-label" type="text" value="Test 1"></label>
+        <button id="clear-validation" class="secondary">Clear comparison points</button>
+      </div>
+      <table>
+        <thead><tr><th>Test</th><th>Camera</th><th>X / Y (mm)</th><th>Max disagreement</th></tr></thead>
+        <tbody id="validation-rows"></tbody>
+      </table>
+      <h2>Trained-model estimates</h2>
+      <p class="small">
+        Capture the initial baselines, throw one dart, then run the model.
+        After reviewing its estimates, use the button to set a fresh baseline
+        before throwing again. Leave existing darts in place.
+      </p>
+      <table>
+        <thead><tr><th>Camera</th><th>Board X / Y (mm)</th><th>Image X / Y (px)</th><th>SVM rank</th><th>Status</th></tr></thead>
+        <tbody id="model-rows"></tbody>
+      </table>
+      <h3>Combined board estimate</h3>
+      <p id="fusion-result" class="status" role="status">Run the model to compare camera estimates.</p>
+    </section>
+  </div>
+</main>
+<script>
+  const cameraSelect = document.getElementById("camera");
+  const image = document.getElementById("camera-image");
+  const imageOverlay = document.getElementById("image-points");
+  const board = document.getElementById("board");
+  const pointList = document.getElementById("point-list");
+  const validationRows = document.getElementById("validation-rows");
+  const modelRows = document.getElementById("model-rows");
+  const fusionResultElement = document.getElementById("fusion-result");
+  const nextDartBaselineButton = document.getElementById("next-dart-baseline");
+  const submitObservationButton = document.getElementById("submit-observation");
+  const retryObservationsButton = document.getElementById("retry-observations");
+  const backendDeliveryStatus = document.getElementById("backend-delivery-status");
+  const points = [];
+  const cameraColors = { 1: "#72b7ff", 2: "#ffd166", 3: "#ef767a" };
+  const targets = [
+    {
+      label: "20 segment — top",
+      description: "Click the center of the outer double wire in the 20 segment.",
+      board: { x: 0, y: 170 }
+    },
+    {
+      label: "6 segment — right",
+      description: "Click the center of the outer double wire in the 6 segment.",
+      board: { x: 170, y: 0 }
+    },
+    {
+      label: "3 segment — bottom",
+      description: "Click the center of the outer double wire in the 3 segment.",
+      board: { x: 0, y: -170 }
+    },
+    {
+      label: "11 segment — left",
+      description: "Click the center of the outer double wire in the 11 segment.",
+      board: { x: -170, y: 0 }
+    }
+  ];
+  let calibrated = false;
+  let calibrationMode = true;
+  const manualProjections = [];
+  const tipCandidates = [];
+  const modelPredictions = [];
+  const boardMarkers = [];
+  let fusionResult = null;
+  let latestModelPrediction = null;
+
+  function setMessage(text, isError = false) {
+    const element = document.getElementById("message");
+    element.textContent = text;
+    element.classList.toggle("error", isError);
+  }
+
+  function currentCamera() {
+    return Number(cameraSelect.value);
+  }
+
+  function svgElement(name, attributes = {}) {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+    return element;
+  }
+
+  function drawBoard() {
+    board.replaceChildren();
+    for (const radius of [6.35, 15.9, 99, 107, 162, 170]) {
+      board.append(svgElement("circle", {
+        cx: 0, cy: 0, r: radius, fill: "none",
+        stroke: radius === 170 ? "#d4dde5" : "#586875",
+        "stroke-width": radius === 170 ? 1.5 : 0.8
+      }));
+    }
+    for (let i = 0; i < 20; i++) {
+      const angle = (i * 18 - 9) * Math.PI / 180;
+      board.append(svgElement("line", {
+        x1: 0, y1: 0,
+        x2: 170 * Math.sin(angle), y2: -170 * Math.cos(angle),
+        stroke: "#657580", "stroke-width": 0.7
+      }));
+    }
+    board.append(svgElement("line", { x1: -180, y1: 0, x2: 180, y2: 0, stroke: "#34424d", "stroke-width": 0.6 }));
+    board.append(svgElement("line", { x1: 0, y1: -180, x2: 0, y2: 180, stroke: "#34424d", "stroke-width": 0.6 }));
+    for (const point of points) {
+      board.append(svgElement("circle", {
+        cx: point.board.x, cy: -point.board.y, r: 3.2,
+        fill: "#68d391", stroke: "#10151b", "stroke-width": 1
+      }));
+    }
+    for (const point of boardMarkers) {
+      board.append(svgElement("circle", {
+        cx: point.x, cy: -point.y, r: 4,
+        fill: point.color, stroke: "#10151b", "stroke-width": 1
+      }));
+    }
+    for (const prediction of modelPredictions) {
+      if (!prediction.boardMm) continue;
+      board.append(svgElement("circle", {
+        cx: prediction.boardMm.x, cy: -prediction.boardMm.y, r: 4.5,
+        fill: "#57d6c6", stroke: "#10151b", "stroke-width": 1
+      }));
+    }
+    if (fusionResult && fusionResult.boardMm) {
+      board.append(svgElement("circle", {
+        cx: fusionResult.boardMm.x,
+        cy: -fusionResult.boardMm.y,
+        r: 8,
+        fill: "none",
+        stroke: "#ffffff",
+        "stroke-width": 2
+      }));
+    }
+  }
+
+  function renderImageMarkers() {
+    imageOverlay.replaceChildren();
+    points.forEach((point, index) => markImagePoint(point.image.x, point.image.y, String(index + 1)));
+    manualProjections
+      .filter(point => point.cameraId === currentCamera())
+      .forEach(point => markImagePoint(point.image.x, point.image.y, "M", cameraColors[point.cameraId] || "#72b7ff"));
+    tipCandidates
+      .filter(candidate => candidate.cameraId === currentCamera())
+      .forEach((candidate, index) => markImagePoint(
+        candidate.imagePoint.x,
+        candidate.imagePoint.y,
+        `C${index + 1}`,
+        "#d9a0ff"
+      ));
+    modelPredictions
+      .filter(prediction => prediction.cameraId === currentCamera() && prediction.imagePoint)
+      .forEach(prediction => markImagePoint(
+        prediction.imagePoint.x,
+        prediction.imagePoint.y,
+        "ML",
+        "#57d6c6"
+      ));
+  }
+
+  function renderComparisons() {
+    validationRows.replaceChildren();
+    for (const point of manualProjections) {
+      const peers = manualProjections.filter(other =>
+        other.label === point.label && other.cameraId !== point.cameraId
+      );
+      const maxDisagreement = peers.length
+        ? Math.max(...peers.map(other => Math.hypot(point.x - other.x, point.y - other.y)))
+        : null;
+      const row = document.createElement("tr");
+      for (const text of [
+        point.label,
+        `Camera ${point.cameraId}`,
+        `${point.x.toFixed(1)} / ${point.y.toFixed(1)}`,
+        maxDisagreement === null ? "Mark this throw in another camera" : `${maxDisagreement.toFixed(1)} mm`
+      ]) {
+        const cell = document.createElement("td");
+        cell.textContent = text;
+        row.append(cell);
+      }
+      validationRows.append(row);
+    }
+  }
+
+  function renderModelResults() {
+    modelRows.replaceChildren();
+    nextDartBaselineButton.disabled = modelPredictions.length === 0;
+    submitObservationButton.disabled = latestModelPrediction === null;
+    const statusLabels = {
+      candidate: "Candidate (review required)",
+      candidate_uncalibrated: "Image point only; calibrate camera",
+      no_candidate: "No candidate passed threshold",
+      missing_baseline: "Capture a baseline",
+      camera_unavailable: "Camera unavailable",
+      model_error: "Model input error",
+      projection_error: "Could not project to board"
+    };
+    for (const prediction of modelPredictions) {
+      const boardPoint = prediction.boardMm
+        ? `X ${prediction.boardMm.x.toFixed(1)} / Y ${prediction.boardMm.y.toFixed(1)}`
+        : "—";
+      const imagePoint = prediction.imagePoint
+        ? `X ${prediction.imagePoint.x.toFixed(1)} / Y ${prediction.imagePoint.y.toFixed(1)}`
+        : "—";
+      const row = document.createElement("tr");
+      for (const text of [
+        `Camera ${prediction.cameraId}`,
+        boardPoint,
+        imagePoint,
+        prediction.score === null ? "—" : prediction.score.toFixed(2),
+        prediction.detail || statusLabels[prediction.status] || prediction.status
+      ]) {
+        const cell = document.createElement("td");
+        cell.textContent = text;
+        row.append(cell);
+      }
+      modelRows.append(row);
+    }
+  }
+
+  function renderFusionResult() {
+    fusionResultElement.classList.toggle(
+      "error",
+      Boolean(fusionResult && fusionResult.status !== "agreement")
+    );
+    if (!fusionResult) {
+      fusionResultElement.textContent = "Run the model to compare camera estimates.";
+      return;
+    }
+    if (!fusionResult.boardMm) {
+      fusionResultElement.textContent =
+        `${fusionResult.detail}. No combined coordinate; review the per-camera results.`;
+      return;
+    }
+    const cameras = fusionResult.cameraIds.map(id => `Camera ${id}`).join(", ");
+    const outliers = fusionResult.outlierCameraIds.length
+      ? ` Excluded: ${fusionResult.outlierCameraIds.map(id => `Camera ${id}`).join(", ")}.`
+      : "";
+    fusionResultElement.textContent =
+      `${fusionResult.status === "agreement" ? "Agreeing estimate" : "Estimate needs review"}: ` +
+      `X ${fusionResult.boardMm.x.toFixed(1)} mm, Y ${fusionResult.boardMm.y.toFixed(1)} mm ` +
+      `from ${cameras}; max inlier disagreement ` +
+      `${fusionResult.maxDisagreementMm.toFixed(1)} mm ` +
+      `(limit ${fusionResult.toleranceMm.toFixed(1)} mm).${outliers} ` +
+      "Manual review is still required.";
+  }
+
+  function clearCameraMeasurements(cameraId) {
+    for (const values of [manualProjections, tipCandidates, modelPredictions, boardMarkers]) {
+      for (let index = values.length - 1; index >= 0; index--) {
+        if (values[index].cameraId === cameraId) values.splice(index, 1);
+      }
+    }
+    latestModelPrediction = null;
+    renderComparisons();
+    renderModelResults();
+    fusionResult = null;
+    renderFusionResult();
+  }
+
+  function clearModelPredictions() {
+    modelPredictions.splice(0, modelPredictions.length);
+    latestModelPrediction = null;
+    fusionResult = null;
+    renderModelResults();
+    renderFusionResult();
+    renderImageMarkers();
+    drawBoard();
+  }
+
+  function clearCameraCandidates(cameraId) {
+    for (let index = tipCandidates.length - 1; index >= 0; index--) {
+      if (tipCandidates[index].cameraId === cameraId) tipCandidates.splice(index, 1);
+    }
+    for (let index = boardMarkers.length - 1; index >= 0; index--) {
+      if (boardMarkers[index].cameraId === cameraId && boardMarkers[index].kind === "dart-candidate") {
+        boardMarkers.splice(index, 1);
+      }
+    }
+  }
+
+  function markImagePoint(x, y, label, color = "#68d391") {
+    const circle = svgElement("circle", {
+      cx: x, cy: y, r: Math.max(5, image.naturalWidth / 150),
+      fill: "none", stroke: color, "stroke-width": Math.max(2, image.naturalWidth / 500)
+    });
+    imageOverlay.append(circle);
+    const text = svgElement("text", {
+      x: x + image.naturalWidth / 100,
+      y: y - image.naturalWidth / 100,
+      fill: color,
+      "font-size": Math.max(18, image.naturalWidth / 35),
+      "font-weight": 700,
+      stroke: "#10151b",
+      "stroke-width": Math.max(2, image.naturalWidth / 500),
+      "paint-order": "stroke"
+    });
+    text.textContent = label;
+    imageOverlay.append(text);
+  }
+
+  function updateGuide() {
+    const nextIndex = points.length;
+    const stepCounter = document.getElementById("step-counter");
+    const title = document.getElementById("step-title");
+    const description = document.getElementById("step-description");
+    const coordinate = document.getElementById("step-coordinate");
+    document.getElementById("undo-point").disabled = points.length === 0;
+    document.getElementById("save-calibration").disabled = points.length !== targets.length;
+
+    if (calibrationMode && nextIndex < targets.length) {
+      const target = targets[nextIndex];
+      stepCounter.textContent = `Step ${nextIndex + 1} of ${targets.length}`;
+      title.textContent = target.label;
+      description.textContent = `${target.description} Click this point in the camera snapshot.`;
+      coordinate.textContent =
+        `Board point: X ${target.board.x > 0 ? "+" : ""}${target.board.x} mm, ` +
+        `Y ${target.board.y > 0 ? "+" : ""}${target.board.y} mm.`;
+      return;
+    }
+    if (calibrationMode) {
+      stepCounter.textContent = "All four landmarks selected";
+      title.textContent = "Ready to save";
+      description.textContent = "Check the numbered marks, then save the calibration.";
+      coordinate.textContent = "If a point is misplaced, undo it and click again.";
+      return;
+    }
+    stepCounter.textContent = calibrated ? "Calibration saved" : "Calibration needed";
+    title.textContent = calibrated ? "Verify points on the board preview" : "Start the guided steps";
+    description.textContent = calibrated
+      ? "Click a point in the camera image to project it onto the board preview."
+      : "Start the steps, then click the four landmarks in order.";
+    coordinate.textContent = "Use the number labels on the board to identify landmarks.";
+  }
+
+  function renderPoints() {
+    pointList.replaceChildren();
+    targets.forEach((target, index) => {
+      const row = document.createElement("tr");
+      for (const text of [
+        String(index + 1),
+        target.label,
+        `X ${target.board.x > 0 ? "+" : ""}${target.board.x}, Y ${target.board.y > 0 ? "+" : ""}${target.board.y}`
+      ]) {
+        const cell = document.createElement("td");
+        cell.textContent = text;
+        row.append(cell);
+      }
+      const cell = document.createElement("td");
+      cell.textContent = points[index]
+        ? "Marked"
+        : calibrated && !calibrationMode
+          ? "In saved mapping"
+          : index === points.length
+            ? "Click this next"
+            : "Waiting";
+      row.append(cell);
+      pointList.append(row);
+    });
+    updateGuide();
+    drawBoard();
+  }
+
+  async function loadSnapshot() {
+    if (!cameraSelect.value) return;
+    image.src = `/cameras/${currentCamera()}/snapshot?t=${Date.now()}`;
+    imageOverlay.replaceChildren();
+  }
+
+  async function loadCalibrationStatus() {
+    if (!cameraSelect.value) return;
+    try {
+      const response = await fetch(`/calibrations/${currentCamera()}`);
+      const result = await response.json();
+      calibrated = result.calibrated;
+      calibrationMode = !calibrated;
+      document.getElementById("calibration-status").textContent = calibrated
+        ? `Saved mapping: ${result.pointCount} points, ${result.imageWidth} × ${result.imageHeight} px.`
+        : "No saved calibration for this camera.";
+      updateGuide();
+    } catch (error) {
+      setMessage(error.message, true);
+    }
+  }
+
+  async function loadTipModelStatus() {
+    const status = document.getElementById("tip-model-status");
+    const button = document.getElementById("run-tip-model");
+    try {
+      const response = await fetch("/tip-model/status");
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Could not read model status");
+      button.disabled = !result.ready;
+      status.classList.toggle("error", !result.ready);
+      status.textContent = result.ready
+        ? "Trained tip model is ready. Its score is a ranking value, not confidence."
+        : `Trained tip model unavailable: ${result.detail || "train the prototype first"}`;
+    } catch (error) {
+      button.disabled = true;
+      status.textContent = error.message;
+      status.classList.add("error");
+    }
+  }
+
+  async function loadCameras() {
+    const response = await fetch("/cameras");
+    const cameras = await response.json();
+    cameraSelect.replaceChildren();
+    for (const camera of cameras) {
+      const option = document.createElement("option");
+      option.value = camera.camera_id;
+      option.textContent = `Camera ${camera.camera_id}${camera.connected ? "" : " (disconnected)"}`;
+      cameraSelect.append(option);
+    }
+    if (cameras.length) {
+      await loadSnapshot();
+      await loadCalibrationStatus();
+      document.getElementById("camera-status").textContent =
+        `${cameras.length} camera(s) configured. Snapshot dimensions are shown after the image loads.`;
+    } else {
+      document.getElementById("camera-status").textContent = "No cameras are configured.";
+    }
+  }
+
+  image.addEventListener("load", () => {
+    imageOverlay.setAttribute("viewBox", `0 0 ${image.naturalWidth} ${image.naturalHeight}`);
+    renderImageMarkers();
+    document.getElementById("camera-status").textContent =
+      `Camera ${currentCamera()}: ${image.naturalWidth} × ${image.naturalHeight} px.`;
+  });
+  image.addEventListener("error", () => {
+    document.getElementById("camera-status").textContent =
+      `Could not load camera ${currentCamera()} snapshot. Check /cameras and camera connection.`;
+  });
+  image.addEventListener("click", async event => {
+    if (!image.naturalWidth || !image.naturalHeight) {
+      setMessage("Wait for a camera snapshot before marking points.", true);
+      return;
+    }
+    const rect = image.getBoundingClientRect();
+    const selectedPixel = {
+      x: (event.clientX - rect.left) * image.naturalWidth / rect.width,
+      y: (event.clientY - rect.top) * image.naturalHeight / rect.height
+    };
+    if (calibrationMode && points.length < targets.length) {
+      const target = targets[points.length];
+      points.push({
+        image: selectedPixel,
+        board: { ...target.board },
+        label: target.label
+      });
+      markImagePoint(selectedPixel.x, selectedPixel.y, String(points.length));
+      renderPoints();
+      setMessage(points.length === targets.length
+        ? "All four points marked. Review them, then save the calibration."
+        : `${target.label} marked. Follow the next highlighted step.`);
+      return;
+    }
+    if (!calibrated) {
+      setMessage("Start the guided calibration steps before projecting image points.", true);
+      return;
+    }
+    try {
+      const response = await fetch(`/calibrations/${currentCamera()}/project`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          image: selectedPixel,
+          imageWidth: image.naturalWidth,
+          imageHeight: image.naturalHeight
+        })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Could not project image point");
+      const label = document.getElementById("test-label").value.trim() || "Test 1";
+      const cameraId = currentCamera();
+      const color = cameraColors[cameraId] || "#72b7ff";
+      manualProjections.push({
+        label,
+        cameraId,
+        image: selectedPixel,
+        x: result.boardMm.x,
+        y: result.boardMm.y
+      });
+      boardMarkers.push({ cameraId, x: result.boardMm.x, y: result.boardMm.y, color });
+      markImagePoint(selectedPixel.x, selectedPixel.y, "M", color);
+      renderComparisons();
+      drawBoard();
+      setMessage(
+        `Camera ${cameraId} ${label}: X ${result.boardMm.x.toFixed(1)} mm, Y ${result.boardMm.y.toFixed(1)} mm.`
+      );
+    } catch (error) {
+      setMessage(error.message, true);
+    }
+  });
+
+  cameraSelect.addEventListener("change", async () => {
+    points.splice(0, points.length);
+    imageOverlay.replaceChildren();
+    drawBoard();
+    await loadSnapshot();
+    await loadCalibrationStatus();
+    renderPoints();
+  });
+  document.getElementById("refresh").addEventListener("click", loadSnapshot);
+
+  document.getElementById("start-calibration").addEventListener("click", () => {
+    calibrationMode = true;
+    points.splice(0, points.length);
+    clearCameraMeasurements(currentCamera());
+    imageOverlay.replaceChildren();
+    renderPoints();
+    setMessage("Starting landmark steps. Click the 20 segment's outer double wire first.");
+  });
+
+  document.getElementById("undo-point").addEventListener("click", () => {
+    if (points.length === 0) return;
+    calibrationMode = true;
+    points.pop();
+    imageOverlay.replaceChildren();
+    renderImageMarkers();
+    renderPoints();
+    setMessage("Last landmark removed. Click the highlighted step again.");
+  });
+
+  document.getElementById("save-calibration").addEventListener("click", async () => {
+    if (points.length !== targets.length) {
+      setMessage("Complete all four landmark steps before saving.", true);
+      return;
+    }
+    if (!image.naturalWidth || !image.naturalHeight) {
+      setMessage("Load a camera snapshot before calibrating.", true);
+      return;
+    }
+    try {
+      const response = await fetch(`/calibrations/${currentCamera()}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageWidth: image.naturalWidth,
+          imageHeight: image.naturalHeight,
+          points: points.map(point => ({ image: point.image, board: point.board }))
+        })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Calibration failed");
+      calibrated = true;
+      calibrationMode = false;
+      document.getElementById("calibration-status").textContent =
+        `Saved mapping: ${result.pointCount} points, ${result.imageWidth} × ${result.imageHeight} px.`;
+      renderPoints();
+      setMessage("Calibration saved. Click the image to project points onto the board preview.");
+    } catch (error) {
+      setMessage(error.message, true);
+    }
+  });
+
+  document.getElementById("baseline").addEventListener("click", async () => {
+    try {
+      const response = await fetch(`/cameras/${currentCamera()}/baseline`, { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Could not capture baseline");
+      clearModelPredictions();
+      setMessage(`Before-throw baseline captured for camera ${currentCamera()}.`);
+    } catch (error) {
+      setMessage(error.message, true);
+    }
+  });
+
+  document.getElementById("baseline-all").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const response = await fetch("/cameras/baseline", { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Could not capture all baselines");
+      clearModelPredictions();
+      setMessage(`Before-throw baselines captured for cameras ${result.cameraIds.join(", ")}.`);
+    } catch (error) {
+      setMessage(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  document.getElementById("show-changes").addEventListener("click", async () => {
+    try {
+      const response = await fetch(`/cameras/${currentCamera()}/changes`);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Could not read changed regions");
+      for (let index = boardMarkers.length - 1; index >= 0; index--) {
+        if (boardMarkers[index].cameraId === currentCamera() && boardMarkers[index].kind === "region") {
+          boardMarkers.splice(index, 1);
+        }
+      }
+      const mappedRegions = result.regions.filter(region => region.boardCenterMm);
+      mappedRegions.forEach(region => boardMarkers.push({
+        cameraId: currentCamera(),
+        kind: "region",
+        x: region.boardCenterMm.x,
+        y: region.boardCenterMm.y,
+        color: "#ffad5c"
+      }));
+      drawBoard();
+      setMessage(
+        `${result.regions.length} changed region(s); ${mappedRegions.length} box centers projected. They are not dart entry points.`
+      );
+    } catch (error) {
+      setMessage(error.message, true);
+    }
+  });
+
+  document.getElementById("find-dart-candidates").addEventListener("click", async () => {
+    try {
+      const cameraId = currentCamera();
+      const response = await fetch(`/cameras/${cameraId}/dart-candidates`);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Could not find dart candidates");
+      clearCameraCandidates(cameraId);
+      for (const candidate of result.candidates) {
+        const record = { ...candidate, cameraId };
+        tipCandidates.push(record);
+        if (candidate.boardMm) {
+          boardMarkers.push({
+            cameraId,
+            kind: "dart-candidate",
+            x: candidate.boardMm.x,
+            y: candidate.boardMm.y,
+            color: "#d9a0ff"
+          });
+        }
+      }
+      renderImageMarkers();
+      drawBoard();
+      const topCandidate = result.candidates[0];
+      setMessage(result.candidates.length
+        ? `${result.candidates.length} ${topCandidate.method} candidate(s); top heuristic score ${topCandidate.shapeScore.toFixed(2)}. Verify the estimated tip against the image.`
+        : "No candidate found. Capture a clean before-throw baseline, then test one new dart.");
+    } catch (error) {
+      setMessage(error.message, true);
+    }
+  });
+
+  document.getElementById("run-tip-model").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const response = await fetch("/tip-model/predictions");
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Could not run the trained model");
+      latestModelPrediction = result;
+      modelPredictions.splice(0, modelPredictions.length, ...result.cameras);
+      fusionResult = result.fusion;
+      renderModelResults();
+      renderFusionResult();
+      renderImageMarkers();
+      drawBoard();
+      await loadSnapshot();
+      if (result.fusion.boardMm) {
+        setMessage(
+          `Combined estimate: X ${result.fusion.boardMm.x.toFixed(1)} mm, ` +
+          `Y ${result.fusion.boardMm.y.toFixed(1)} mm. Review the camera agreement and image markers.`
+        );
+      } else {
+        setMessage(
+          `${result.fusion.detail}. Review each camera's status and coordinates below.`
+        );
+      }
+    } catch (error) {
+      setMessage(error.message, true);
+    } finally {
+      button.disabled = false;
+      await loadTipModelStatus();
+    }
+  });
+
+  submitObservationButton.addEventListener("click", async () => {
+    if (!latestModelPrediction) return;
+    submitObservationButton.disabled = true;
+    try {
+      const response = await fetch("/tip-model/observations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(latestModelPrediction)
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Could not queue the observation");
+      backendDeliveryStatus.textContent = result.state === "delivered"
+        ? `Observation ${result.eventId} delivered to Java for review.`
+        : `Observation ${result.eventId} is saved locally (${result.state}): ${result.lastError || "delivery will be retried when requested"}`;
+      latestModelPrediction = null;
+      submitObservationButton.disabled = true;
+      await refreshBackendOutbox();
+    } catch (error) {
+      backendDeliveryStatus.textContent = error.message;
+    } finally {
+      submitObservationButton.disabled = latestModelPrediction === null;
+    }
+  });
+
+  retryObservationsButton.addEventListener("click", async () => {
+    retryObservationsButton.disabled = true;
+    try {
+      const queueResponse = await fetch("/backend/outbox");
+      const queue = await queueResponse.json();
+      if (!queueResponse.ok) throw new Error(queue.detail || "Could not read the delivery queue");
+      const results = [];
+      for (const item of queue.items) {
+        const response = await fetch(
+          `/backend/outbox/${encodeURIComponent(item.eventId)}/retry`,
+          { method: "POST" }
+        );
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || `Could not retry ${item.eventId}`);
+        results.push(result);
+      }
+      const delivered = results.filter(result => result.state === "delivered").length;
+      const remaining = results.length - delivered;
+      backendDeliveryStatus.textContent = results.length === 0
+        ? "No queued observations need delivery."
+        : `${delivered} delivered; ${remaining} still queued or failed.`;
+      await refreshBackendOutbox();
+    } catch (error) {
+      backendDeliveryStatus.textContent = error.message;
+      retryObservationsButton.disabled = false;
+    }
+  });
+
+  async function refreshBackendOutbox() {
+    const response = await fetch("/backend/outbox");
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Could not read the delivery queue");
+    retryObservationsButton.disabled = result.items.length === 0;
+    if (result.items.length > 0) {
+      const details = result.items
+        .map(item => `${item.eventId.slice(0, 8)}: ${item.state}${item.lastError ? ` (${item.lastError})` : ""}`)
+        .join("; ");
+      backendDeliveryStatus.textContent = `${result.items.length} observation(s) need attention: ${details}`;
+    }
+  }
+
+  nextDartBaselineButton.addEventListener("click", async () => {
+    nextDartBaselineButton.disabled = true;
+    try {
+      const response = await fetch("/cameras/baseline", { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Could not capture next-dart baselines");
+      clearModelPredictions();
+      setMessage(
+        `Baseline updated for cameras ${result.cameraIds.join(", ")}. Leave the existing darts in place, throw the next dart, then run the model again.`
+      );
+    } catch (error) {
+      setMessage(error.message, true);
+      nextDartBaselineButton.disabled = modelPredictions.length === 0;
+    }
+  });
+
+  document.getElementById("clear-validation").addEventListener("click", () => {
+    manualProjections.splice(0, manualProjections.length);
+    tipCandidates.splice(0, tipCandidates.length);
+    modelPredictions.splice(0, modelPredictions.length);
+    latestModelPrediction = null;
+    fusionResult = null;
+    boardMarkers.splice(0, boardMarkers.length);
+    renderComparisons();
+    renderModelResults();
+    renderFusionResult();
+    renderImageMarkers();
+    drawBoard();
+    setMessage("Manual comparison points and candidate overlays cleared.");
+  });
+
+  document.getElementById("clear-calibration").addEventListener("click", async () => {
+    try {
+      const cameraId = currentCamera();
+      const response = await fetch(`/calibrations/${cameraId}`, { method: "DELETE" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Could not clear calibration");
+      calibrated = false;
+      calibrationMode = true;
+      points.splice(0, points.length);
+      clearCameraMeasurements(cameraId);
+      imageOverlay.replaceChildren();
+      renderPoints();
+      drawBoard();
+      await loadCalibrationStatus();
+      setMessage(result.removed ? "Saved calibration removed." : "No saved calibration existed.");
+    } catch (error) {
+      setMessage(error.message, true);
+    }
+  });
+
+  drawBoard();
+  renderPoints();
+  loadCameras().catch(error => setMessage(error.message, true));
+  loadTipModelStatus();
+  refreshBackendOutbox().catch(error => {
+    backendDeliveryStatus.textContent = error.message;
+  });
+</script>
+</body>
+</html>

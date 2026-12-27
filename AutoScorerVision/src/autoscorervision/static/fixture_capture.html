@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Record dart test fixture</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #10151b; color: #e8edf2; }
+    body { max-width: 1100px; margin: 24px auto; padding: 0 16px; }
+    h1 { margin-bottom: 8px; }
+    .panel { background: #1a232c; border: 1px solid #394957; border-radius: 8px; padding: 16px; margin: 16px 0; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+    .label-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, .8fr); gap: 18px; align-items: start; }
+    .visibility-review { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0; }
+    label { display: grid; gap: 5px; }
+    input, select, button { border: 1px solid #536270; border-radius: 6px; padding: 9px 11px; background: #10151b; color: inherit; }
+    button { background: #2367a5; cursor: pointer; }
+    button.secondary { background: #27343f; }
+    button:disabled { opacity: .5; cursor: default; }
+    #preview { position: relative; display: inline-block; max-width: 100%; margin-top: 12px; }
+    #snapshot { display: block; max-width: 100%; height: auto; }
+    #board { display: block; width: 100%; max-width: 440px; margin: 0 auto; cursor: crosshair; touch-action: manipulation; }
+    #board-panel { border: 1px solid #394957; border-radius: 8px; padding: 12px; }
+    #board-coordinate { min-height: 1.5em; color: #9bd0ff; }
+    #message { min-height: 1.5em; color: #9bd0ff; }
+    #message.error { color: #ff9a9a; }
+    .small { color: #b8c5d0; font-size: .92em; }
+    @media (max-width: 760px) { .label-layout { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>Record dart test fixture</h1>
+  <p class="small">Capture an empty board, then add up to three darts one at a time. Leave earlier darts in place. Each throw saves before/after images from every camera; select its physical impact point on the 2D board. For useful no-dart examples, include realistic shadows or lighting changes without throwing.</p>
+
+  <section class="panel">
+    <div class="toolbar">
+      <label>Fixture folder name
+        <input id="name" maxlength="48" pattern="[a-z0-9][a-z0-9_-]{0,47}" required>
+      </label>
+      <label>Conditions / notes
+        <input id="description" maxlength="200" placeholder="e.g. low light, close grouping, dart style">
+      </label>
+      <label>Allowed localization error (mm)
+        <input id="tolerance" type="number" min="1" max="200" step="1" value="25">
+      </label>
+      <button id="start">Capture empty board</button>
+    </div>
+  </section>
+
+  <section id="recording" class="panel" hidden>
+    <p id="step"></p>
+    <div class="toolbar">
+      <label>Camera view
+        <select id="camera"></select>
+      </label>
+      <button id="add-dart" class="secondary" hidden>Yes — add a dart</button>
+      <button id="capture-negative" class="secondary" hidden>Capture no-dart change</button>
+      <button id="capture" hidden>Capture after throw</button>
+      <button id="save-impact" hidden disabled>Save board location</button>
+      <button id="finish" class="secondary" hidden>No more darts — finish fixture</button>
+      <button id="next-set" class="secondary" hidden>Record another set</button>
+    </div>
+    <div id="visibility-review" class="visibility-review" hidden>
+      <span id="visibility-status" class="small"></span>
+      <button id="mark-visible" class="secondary" type="button">Tip visible</button>
+      <button id="mark-occluded" class="secondary" type="button">Occluded / unclear</button>
+    </div>
+    <p id="hint" class="small"></p>
+    <div class="label-layout">
+      <div>
+        <div id="preview">
+          <img id="snapshot" alt="Camera snapshot for reviewing the captured dart">
+        </div>
+        <p class="small">Use the camera image to verify the throw. Choose its physical location on the board diagram.</p>
+      </div>
+      <div id="board-panel" hidden>
+        <h2>Impact location on board</h2>
+        <p class="small">Click inside the outer double wire. The bull is (0, 0); +X is right and +Y is up.</p>
+        <svg id="board" viewBox="-190 -190 380 380" role="application" aria-label="Select dart impact location on the dartboard"></svg>
+        <p id="board-coordinate" aria-live="polite"></p>
+      </div>
+    </div>
+    <p id="message" role="status"></p>
+  </section>
+
+  <script>
+    const nameInput = document.getElementById("name");
+    const startButton = document.getElementById("start");
+    const nextSetButton = document.getElementById("next-set");
+    const recordingPanel = document.getElementById("recording");
+    function newFixtureName() {
+      return `throw-${new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 17)}`;
+    }
+    nameInput.value = newFixtureName();
+    let fixtureName = "";
+    let cameraIds = [];
+    let snapshotUrls = {};
+    let selectedBoardPoint = null;
+    let viewVisibility = {};
+    let dartCount = 0;
+    let awaitingImpact = false;
+
+    const cameraSelect = document.getElementById("camera");
+    const image = document.getElementById("snapshot");
+    const board = document.getElementById("board");
+    const boardPanel = document.getElementById("board-panel");
+    const boardCoordinate = document.getElementById("board-coordinate");
+    const visibilityPanel = document.getElementById("visibility-review");
+    const visibilityStatus = document.getElementById("visibility-status");
+    const message = document.getElementById("message");
+    const addButton = document.getElementById("add-dart");
+    const negativeButton = document.getElementById("capture-negative");
+    const captureButton = document.getElementById("capture");
+    const saveButton = document.getElementById("save-impact");
+    const finishButton = document.getElementById("finish");
+    const markVisibleButton = document.getElementById("mark-visible");
+    const markOccludedButton = document.getElementById("mark-occluded");
+
+    function setMessage(text, isError = false) {
+      message.textContent = text;
+      message.classList.toggle("error", isError);
+    }
+
+    function refreshSnapshot() {
+      const url = snapshotUrls[cameraSelect.value];
+      if (url) image.src = `${url}?t=${Date.now()}`;
+      renderVisibilityStatus();
+    }
+
+    function renderVisibilityStatus() {
+      if (!awaitingImpact) return;
+      const currentStatus = viewVisibility[cameraSelect.value];
+      const reviewedCount = Object.keys(viewVisibility).length;
+      visibilityStatus.textContent = currentStatus === undefined
+        ? `Camera ${cameraSelect.value}: mark whether the dart tip is visible. Reviewed ${reviewedCount}/${cameraIds.length}.`
+        : `Camera ${cameraSelect.value}: tip ${currentStatus ? "visible" : "occluded or unclear"}. Reviewed ${reviewedCount}/${cameraIds.length}.`;
+      updateSaveReadiness();
+    }
+
+    function updateSaveReadiness() {
+      const allViewsReviewed = Object.keys(viewVisibility).length === cameraIds.length;
+      saveButton.disabled = !selectedBoardPoint || !allViewsReviewed;
+    }
+
+    function markCurrentView(visible) {
+      viewVisibility[cameraSelect.value] = visible;
+      const nextCamera = cameraIds.find(id => viewVisibility[String(id)] === undefined);
+      if (nextCamera !== undefined) {
+        cameraSelect.value = String(nextCamera);
+        refreshSnapshot();
+      } else {
+        renderVisibilityStatus();
+      }
+    }
+
+    function boardSvgElement(name, attributes = {}) {
+      const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+      for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+      return element;
+    }
+
+    function drawBoard() {
+      board.replaceChildren();
+      board.append(boardSvgElement("circle", {
+        cx: 0, cy: 0, r: 170, fill: "#14202a", stroke: "#d4dde5", "stroke-width": 1.5
+      }));
+      for (const radius of [6.35, 15.9, 99, 107, 162, 170]) {
+        board.append(boardSvgElement("circle", {
+          cx: 0, cy: 0, r: radius, fill: "none",
+          stroke: radius === 170 ? "#d4dde5" : "#657580",
+          "stroke-width": radius === 170 ? 1.5 : 0.8
+        }));
+      }
+      for (let index = 0; index < 20; index++) {
+        const angle = (index * 18 - 9) * Math.PI / 180;
+        board.append(boardSvgElement("line", {
+          x1: 0, y1: 0,
+          x2: 170 * Math.sin(angle), y2: -170 * Math.cos(angle),
+          stroke: "#657580", "stroke-width": 0.7
+        }));
+      }
+      const segmentNumbers = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
+      segmentNumbers.forEach((number, index) => {
+        const angle = index * 18 * Math.PI / 180;
+        const label = boardSvgElement("text", {
+          x: 180 * Math.sin(angle),
+          y: -180 * Math.cos(angle),
+          fill: "#e8edf2",
+          "font-size": 9,
+          "font-weight": 700,
+          "text-anchor": "middle",
+          "dominant-baseline": "central"
+        });
+        label.textContent = String(number);
+        board.append(label);
+      });
+      board.append(boardSvgElement("circle", {
+        cx: 0, cy: 0, r: 170, fill: "transparent", stroke: "none",
+        "pointer-events": "all"
+      }));
+      if (selectedBoardPoint) {
+        board.append(boardSvgElement("circle", {
+          cx: selectedBoardPoint.x,
+          cy: -selectedBoardPoint.y,
+          r: 4.5,
+          fill: "#ff5252",
+          stroke: "#ffffff",
+          "stroke-width": 1.3,
+          "pointer-events": "none"
+        }));
+      }
+    }
+
+    async function readResponse(response) {
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Request failed");
+      return result;
+    }
+
+    startButton.addEventListener("click", async () => {
+      const fixtureNameValue = nameInput.value.trim();
+      if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(fixtureNameValue)) {
+        setMessage("Use a lowercase folder name with letters, digits, hyphens, or underscores.", true);
+        recordingPanel.hidden = false;
+        return;
+      }
+      startButton.disabled = true;
+      try {
+        const response = await fetch(`/test-fixtures/${fixtureNameValue}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            description: document.getElementById("description").value,
+            maximumTipErrorMm: Number(document.getElementById("tolerance").value)
+          })
+        });
+        const result = await readResponse(response);
+        fixtureName = result.fixtureName;
+        cameraIds = result.cameraIds;
+        snapshotUrls = result.emptySnapshotUrls;
+        for (const id of cameraIds) {
+          const option = document.createElement("option");
+          option.value = String(id);
+          option.textContent = `Camera ${id}`;
+          cameraSelect.append(option);
+        }
+        recordingPanel.hidden = false;
+        document.getElementById("step").textContent = "Empty-board snapshots saved. Add a dart?";
+        document.getElementById("hint").textContent = "Check that the board is clear in the selected empty-board image.";
+        addButton.hidden = false;
+        negativeButton.hidden = false;
+        finishButton.hidden = false;
+        nameInput.disabled = true;
+        refreshSnapshot();
+        setMessage(`Fixture "${fixtureName}" started.`);
+      } catch (error) {
+        startButton.disabled = false;
+        recordingPanel.hidden = false;
+        setMessage(error.message, true);
+      }
+    });
+
+    cameraSelect.addEventListener("change", refreshSnapshot);
+    markVisibleButton.addEventListener("click", () => markCurrentView(true));
+    markOccludedButton.addEventListener("click", () => markCurrentView(false));
+
+    addButton.addEventListener("click", () => {
+      addButton.hidden = true;
+      negativeButton.hidden = true;
+      finishButton.hidden = true;
+      captureButton.hidden = false;
+      document.getElementById("step").textContent = `Throw dart ${dartCount + 1} of 3, then capture all views.`;
+      document.getElementById("hint").textContent = "Leave all previous darts in place. Capture after the dart has settled.";
+      setMessage("Ready when the new dart is on the board.");
+    });
+
+    negativeButton.addEventListener("click", async () => {
+      negativeButton.disabled = true;
+      try {
+        const result = await readResponse(await fetch(
+          `/test-fixtures/${fixtureName}/negative`,
+          { method: "POST" }
+        ));
+        snapshotUrls = result.snapshotUrls;
+        refreshSnapshot();
+        document.getElementById("hint").textContent =
+          "This no-dart before/after pair was saved. Add a dart, capture another condition, or finish.";
+        const totalChangedRegions = Object.values(result.changedRegionCounts)
+          .reduce((total, count) => total + count, 0);
+        const regionCounts = Object.entries(result.changedRegionCounts)
+          .map(([id, count]) => `C${id}: ${count}`)
+          .join(", ");
+        setMessage(totalChangedRegions
+          ? `Saved no-dart sample ${result.sampleIndex}; changed regions: ${regionCounts}.`
+          : `Saved stable no-dart sample ${result.sampleIndex} (no changed regions). For hard negatives, capture a real shadow or lighting change.`);
+      } catch (error) {
+        setMessage(error.message, true);
+      } finally {
+        negativeButton.disabled = false;
+      }
+    });
+
+    captureButton.addEventListener("click", async () => {
+      captureButton.disabled = true;
+      try {
+        const result = await readResponse(await fetch(`/test-fixtures/${fixtureName}/capture`, { method: "POST" }));
+        snapshotUrls = result.snapshotUrls;
+        awaitingImpact = true;
+        selectedBoardPoint = null;
+        viewVisibility = {};
+        boardCoordinate.textContent = "";
+        boardPanel.hidden = false;
+        visibilityPanel.hidden = false;
+        drawBoard();
+        captureButton.hidden = true;
+        document.getElementById("step").textContent = `Dart ${result.dartIndex} captured. Select its location on the board.`;
+        document.getElementById("hint").textContent = "Review all three views as visible or occluded/unclear, then click the physical impact point on the board.";
+        saveButton.hidden = false;
+        refreshSnapshot();
+        setMessage(`Captured all cameras; changed-region counts: ${Object.entries(result.changedRegionCounts).map(([id, count]) => `C${id}: ${count}`).join(", ")}.`);
+      } catch (error) {
+        setMessage(error.message, true);
+      } finally {
+        captureButton.disabled = false;
+      }
+    });
+
+    board.addEventListener("click", event => {
+      if (!awaitingImpact) return;
+      const transform = board.getScreenCTM();
+      if (!transform) return;
+      const svgPoint = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+      const radius = Math.hypot(svgPoint.x, svgPoint.y);
+      if (radius > 170) {
+        setMessage("Select a point inside the outer double wire.", true);
+        return;
+      }
+      selectedBoardPoint = { x: svgPoint.x, y: -svgPoint.y };
+      boardCoordinate.textContent =
+        `Selected X ${selectedBoardPoint.x.toFixed(1)} mm, Y ${selectedBoardPoint.y.toFixed(1)} mm`;
+      drawBoard();
+      updateSaveReadiness();
+      setMessage("Board location selected. Save it to finish this dart label.");
+    });
+
+    saveButton.addEventListener("click", async () => {
+      if (!selectedBoardPoint) return;
+      saveButton.disabled = true;
+      try {
+        const result = await readResponse(await fetch(`/test-fixtures/${fixtureName}/label-board`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            targetBoardMm: selectedBoardPoint,
+            viewVisibility
+          })
+        }));
+        dartCount = result.dartIndex;
+        snapshotUrls = result.snapshotUrls;
+        awaitingImpact = false;
+        selectedBoardPoint = null;
+        boardPanel.hidden = true;
+        visibilityPanel.hidden = true;
+        drawBoard();
+        saveButton.hidden = true;
+        refreshSnapshot();
+        document.getElementById("step").textContent =
+          `Saved dart ${dartCount}: (${result.targetBoardMm.x.toFixed(1)}, ${result.targetBoardMm.y.toFixed(1)}) mm. Add another?`;
+        document.getElementById("hint").textContent = "The next before-image will include this dart, so you do not need to remove it.";
+        addButton.hidden = !result.canAddAnother;
+        negativeButton.hidden = false;
+        finishButton.hidden = false;
+        setMessage(result.canAddAnother
+          ? "Impact label saved. You can add another dart or finish."
+          : "Three darts recorded. Finish the fixture.");
+      } catch (error) {
+        saveButton.disabled = false;
+        setMessage(error.message, true);
+      }
+    });
+
+    finishButton.addEventListener("click", async () => {
+      finishButton.disabled = true;
+      try {
+        const result = await readResponse(await fetch(`/test-fixtures/${fixtureName}/finish`, { method: "POST" }));
+        addButton.hidden = true;
+        negativeButton.hidden = true;
+        captureButton.hidden = true;
+        finishButton.hidden = true;
+        saveButton.hidden = true;
+        document.getElementById("step").textContent =
+          `Fixture saved with ${result.dartCount} dart(s) and ${result.negativeTransitionCount} no-dart sample(s).`;
+        document.getElementById("hint").textContent = result.folder;
+        setMessage(`Saved manifest: ${result.manifestPath}`);
+        nextSetButton.hidden = false;
+      } catch (error) {
+        finishButton.disabled = false;
+        setMessage(error.message, true);
+      }
+    });
+
+    nextSetButton.addEventListener("click", () => {
+      fixtureName = "";
+      cameraIds = [];
+      snapshotUrls = {};
+      selectedBoardPoint = null;
+      viewVisibility = {};
+      dartCount = 0;
+      awaitingImpact = false;
+      cameraSelect.replaceChildren();
+      image.removeAttribute("src");
+      boardCoordinate.textContent = "";
+      boardPanel.hidden = true;
+      visibilityPanel.hidden = true;
+      drawBoard();
+      saveButton.hidden = true;
+      saveButton.disabled = true;
+      addButton.hidden = true;
+      negativeButton.hidden = true;
+      captureButton.hidden = true;
+      finishButton.hidden = true;
+      finishButton.disabled = false;
+      nextSetButton.hidden = true;
+      nameInput.value = newFixtureName();
+      nameInput.disabled = false;
+      startButton.disabled = false;
+      recordingPanel.hidden = true;
+      setMessage("");
+    });
+  </script>
+</body>
+</html>

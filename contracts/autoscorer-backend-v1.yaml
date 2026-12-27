@@ -1,0 +1,850 @@
+openapi: 3.1.0
+info:
+  title: AutoScorer Backend API
+  version: 1.0.0
+  summary: Local scoring, game-state, and vision-observation API
+  description: |
+    REST contract for the local Java backend. The backend is authoritative for
+    scoring and game state. Vision observations are unconfirmed evidence and
+    must remain reviewable until a user confirms or corrects them.
+
+    Board coordinates are millimeters with the bull center at (0, 0), +X to
+    the right, and +Y up when facing the board. SVM ranking margins are not
+    probabilities or calibrated confidence values.
+
+    The v1 steel-tip board profile uses +Y as the center of 20 and the
+    clockwise sector order 20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16,
+    8, 11, 14, 9, 12, 5. Ring radii are 6.35 mm (inner bull), 15.9 mm (outer
+    bull), 99-107 mm (treble), and 162-170 mm (double); coordinates outside
+    170 mm score as a miss.
+
+    The vision adapter maps the current per-camera prediction response into
+    `VisionObservation`: `fusion.boardMm` becomes `estimate.boardPointMm`,
+    `fusion.cameraIds` identifies contributors, and each camera's `score`
+    becomes `rankingMargin`. It generates and persists one `eventId` for a
+    detected throw so retries reuse the same ID.
+
+    This document describes REST only. Live WebSocket updates are deferred to
+    a separate transport contract.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local Java backend
+tags:
+  - name: Vision observations
+    description: Ingestion and human review of vision-derived dart observations
+  - name: Games
+    description: X01 game commands and current state
+paths:
+  /api/v1/vision/observations:
+    post:
+      tags: [Vision observations]
+      operationId: ingestVisionObservation
+      summary: Submit a vision observation for review
+      description: |
+        The backend stores the observation as pending review and associates it
+        with the active game, if one exists. It must not update a player's
+        score until a separate confirm or correct command succeeds.
+
+        `eventId` is the producer-generated idempotency key. Retrying the exact
+        same event returns the existing observation. Reusing an event ID with
+        a different payload returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VisionObservation'
+            examples:
+              agreeingViews:
+                summary: Two calibrated cameras agree; a third has no candidate
+                value:
+                  schemaVersion: '1.0'
+                  eventId: 7bd5d3b6-9cb8-44bf-9049-98ad96480cef
+                  producer: autoscorer-vision
+                  modelVersion: opencv_hog_linear_svm/1
+                  capturedAt: '2026-12-27T17:00:00+01:00'
+                  coordinateSystem: dartboard-mm-v1
+                  estimate:
+                    status: agreement
+                    boardPointMm: {x: 3.8, y: 52.1}
+                    cameraIds: [1, 2]
+                    outlierCameraIds: []
+                    maxDisagreementMm: 12.4
+                    toleranceMm: 25.0
+                    reviewRequired: true
+                    detail: Camera estimates agree; manual review is still required
+                  cameraEvidence:
+                    - cameraId: 1
+                      status: candidate
+                      contributesToEstimate: true
+                      imagePointPx: {x: 641.2, y: 309.7}
+                      boardPointMm: {x: 1.4, y: 57.3}
+                      rankingMargin: 2.1
+                    - cameraId: 2
+                      status: candidate
+                      contributesToEstimate: true
+                      imagePointPx: {x: 502.8, y: 411.6}
+                      boardPointMm: {x: 6.2, y: 46.9}
+                      rankingMargin: 1.8
+                    - cameraId: 3
+                      status: no_candidate
+                      contributesToEstimate: false
+                      imagePointPx: null
+                      boardPointMm: null
+                      rankingMargin: null
+                      detail: No model candidate passed the validation threshold
+      responses:
+        '202':
+          description: Observation accepted and queued for review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservationReceipt'
+        '200':
+          description: Exact duplicate; original ingestion receipt returned without applying it again
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservationReceipt'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '409':
+          description: Event ID was already used with a different payload
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/observations/pending:
+    get:
+      tags: [Vision observations]
+      operationId: listPendingObservations
+      summary: List observations awaiting review
+      parameters:
+        - name: gameId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Pending review queue
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PendingObservations'
+        '400':
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/observations/{observationId}:
+    get:
+      tags: [Vision observations]
+      operationId: getObservation
+      summary: Get an observation and its review/scoring state
+      parameters:
+        - $ref: '#/components/parameters/ObservationId'
+      responses:
+        '200':
+          description: Observation record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservationRecord'
+        '404':
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/observations/{observationId}/confirm:
+    post:
+      tags: [Vision observations]
+      operationId: confirmObservation
+      summary: Confirm the proposed board coordinate
+      description: |
+        The backend maps the selected board coordinate to a dartboard segment,
+        applies the active game's rules, and records the result atomically.
+        This command is invalid when the observation has no usable coordinate.
+        `gameId` must match the observation's assigned game, if any; when the
+        observation was received without an active game, the reviewer explicitly
+        chooses the game here.
+      parameters:
+        - $ref: '#/components/parameters/ObservationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewCommand'
+      responses:
+        '200':
+          description: Observation confirmed and game state updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoredObservation'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          description: Invalid observation state, stale revision, or no active game
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/observations/{observationId}/correct:
+    post:
+      tags: [Vision observations]
+      operationId: correctObservation
+      summary: Correct the board coordinate before scoring
+      description: |
+        The corrected coordinate becomes the reviewed coordinate. The backend
+        computes the segment and game result from that coordinate; clients
+        cannot submit a replacement score directly. `gameId` follows the same
+        assignment rules as the confirm command.
+      parameters:
+        - $ref: '#/components/parameters/ObservationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CorrectionCommand'
+      responses:
+        '200':
+          description: Corrected observation and updated game state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoredObservation'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/observations/{observationId}/reject:
+    post:
+      tags: [Vision observations]
+      operationId: rejectObservation
+      summary: Reject an observation without changing the score
+      parameters:
+        - $ref: '#/components/parameters/ObservationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectCommand'
+      responses:
+        '200':
+          description: Observation rejected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservationRecord'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/games:
+    post:
+      tags: [Games]
+      operationId: startGame
+      summary: Start an X01 game
+      description: Only one game may be active at a time in this single-PC release.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartGameCommand'
+      responses:
+        '201':
+          description: Game created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GameState'
+        '409':
+          description: A game is already active
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/games/active:
+    get:
+      tags: [Games]
+      operationId: getActiveGame
+      summary: Get the active game
+      responses:
+        '200':
+          description: Active game state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GameState'
+        '404':
+          description: There is no active game
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /api/v1/games/{gameId}:
+    get:
+      tags: [Games]
+      operationId: getGame
+      summary: Get a game and its current state
+      parameters:
+        - $ref: '#/components/parameters/GameId'
+      responses:
+        '200':
+          description: Game state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GameState'
+        '404':
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/games/{gameId}/undo:
+    post:
+      tags: [Games]
+      operationId: undoLastDart
+      summary: Undo the most recently confirmed dart
+      parameters:
+        - $ref: '#/components/parameters/GameId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UndoCommand'
+      responses:
+        '200':
+          description: Game state after undo; the dart remains in history as undone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UndoResult'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          description: Stale revision or no dart can be undone
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+components:
+  parameters:
+    ObservationId:
+      name: observationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    GameId:
+      name: gameId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    Problem:
+      description: Request could not be completed
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    PointMm:
+      type: object
+      additionalProperties: false
+      required: [x, y]
+      properties:
+        x:
+          type: number
+          description: Millimeters right of the bull center
+        y:
+          type: number
+          description: Millimeters above the bull center
+    PointPx:
+      type: object
+      additionalProperties: false
+      required: [x, y]
+      properties:
+        x:
+          type: number
+          minimum: 0
+        y:
+          type: number
+          minimum: 0
+    CameraEvidence:
+      type: object
+      additionalProperties: false
+      required:
+        - cameraId
+        - status
+        - contributesToEstimate
+        - imagePointPx
+        - boardPointMm
+        - rankingMargin
+      properties:
+        cameraId:
+          type: integer
+          minimum: 0
+          description: OpenCV camera device index
+        status:
+          type: string
+          enum:
+            - candidate
+            - candidate_uncalibrated
+            - no_candidate
+            - missing_baseline
+            - camera_unavailable
+            - model_error
+            - projection_error
+        contributesToEstimate:
+          type: boolean
+        imagePointPx:
+          oneOf:
+            - $ref: '#/components/schemas/PointPx'
+            - type: 'null'
+        boardPointMm:
+          oneOf:
+            - $ref: '#/components/schemas/PointMm'
+            - type: 'null'
+        rankingMargin:
+          type: [number, 'null']
+          description: Raw model ranking value; not a probability or confidence
+        detail:
+          type: [string, 'null']
+    FusedEstimate:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - boardPointMm
+        - cameraIds
+        - outlierCameraIds
+        - maxDisagreementMm
+        - toleranceMm
+        - reviewRequired
+      properties:
+        status:
+          type: string
+          enum:
+            - agreement
+            - outlier_review
+            - single_view
+            - disagreement
+            - no_candidates
+        boardPointMm:
+          oneOf:
+            - $ref: '#/components/schemas/PointMm'
+            - type: 'null'
+        cameraIds:
+          type: array
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 0
+          description: Cameras in the selected consensus; a single view is diagnostic only
+        outlierCameraIds:
+          type: array
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 0
+        maxDisagreementMm:
+          type: [number, 'null']
+          minimum: 0
+          description: Maximum disagreement among the selected agreeing cameras
+        toleranceMm:
+          type: number
+          exclusiveMinimum: 0
+        reviewRequired:
+          const: true
+        detail:
+          type: [string, 'null']
+    VisionObservation:
+      type: object
+      additionalProperties: false
+      required:
+        - schemaVersion
+        - eventId
+        - producer
+        - modelVersion
+        - capturedAt
+        - coordinateSystem
+        - estimate
+        - cameraEvidence
+      properties:
+        schemaVersion:
+          const: '1.0'
+        eventId:
+          type: string
+          format: uuid
+          description: Stable producer-generated idempotency key for this throw observation
+        producer:
+          const: autoscorer-vision
+        modelVersion:
+          type: string
+          minLength: 1
+          description: Model artifact or detector version used for this observation
+        capturedAt:
+          type: string
+          format: date-time
+          description: Capture time in RFC 3339 format
+        coordinateSystem:
+          const: dartboard-mm-v1
+        estimate:
+          $ref: '#/components/schemas/FusedEstimate'
+        cameraEvidence:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/CameraEvidence'
+    ObservationReceipt:
+      type: object
+      additionalProperties: false
+      required: [observationId, eventId, state, duplicate, gameId]
+      properties:
+        observationId:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [pending_review, pending_without_active_game]
+        duplicate:
+          type: boolean
+        gameId:
+          type: [string, 'null']
+          format: uuid
+    PendingObservations:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ObservationRecord'
+        nextCursor:
+          type: [string, 'null']
+    ObservationRecord:
+      type: object
+      additionalProperties: false
+      required:
+        - observationId
+        - eventId
+        - state
+        - gameId
+        - receivedAt
+        - revision
+        - visionObservation
+        - reviewedBoardPointMm
+        - scoringResult
+      properties:
+        observationId:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum:
+            - pending_review
+            - pending_without_active_game
+            - confirmed
+            - corrected
+            - rejected
+            - undone
+        gameId:
+          type: [string, 'null']
+          format: uuid
+        receivedAt:
+          type: string
+          format: date-time
+        reviewedAt:
+          type: [string, 'null']
+          format: date-time
+        revision:
+          type: integer
+          minimum: 1
+        visionObservation:
+          $ref: '#/components/schemas/VisionObservation'
+        reviewedBoardPointMm:
+          oneOf:
+            - $ref: '#/components/schemas/PointMm'
+            - type: 'null'
+        scoringResult:
+          oneOf:
+            - $ref: '#/components/schemas/ScoringResult'
+            - type: 'null'
+        rejectionReason:
+          type: [string, 'null']
+    ReviewCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedObservationRevision, expectedGameRevision, gameId]
+      properties:
+        expectedObservationRevision:
+          type: integer
+          minimum: 1
+          description: Observation revision last read by the client
+        expectedGameRevision:
+          type: integer
+          minimum: 1
+          description: Game revision last read by the client
+        gameId:
+          type: string
+          format: uuid
+    CorrectionCommand:
+      type: object
+      additionalProperties: false
+      required:
+        - expectedObservationRevision
+        - expectedGameRevision
+        - gameId
+        - correctedBoardPointMm
+        - reason
+      properties:
+        expectedObservationRevision:
+          type: integer
+          minimum: 1
+        expectedGameRevision:
+          type: integer
+          minimum: 1
+        gameId:
+          type: string
+          format: uuid
+        correctedBoardPointMm:
+          $ref: '#/components/schemas/PointMm'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    RejectCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedObservationRevision, reason]
+      properties:
+        expectedObservationRevision:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    ScoredObservation:
+      type: object
+      additionalProperties: false
+      required: [observation, scoringResult, game]
+      properties:
+        observation:
+          $ref: '#/components/schemas/ObservationRecord'
+        scoringResult:
+          $ref: '#/components/schemas/ScoringResult'
+        game:
+          $ref: '#/components/schemas/GameState'
+    ScoringResult:
+      type: object
+      additionalProperties: false
+      required:
+        - segment
+        - segmentNumber
+        - multiplier
+        - points
+        - turnOutcome
+        - remainingScore
+      properties:
+        segment:
+          type: string
+          enum: [single, double, triple, outer_bull, inner_bull, miss]
+        segmentNumber:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 20
+          description: Null for bull and miss segments
+        multiplier:
+          type: integer
+          minimum: 0
+          maximum: 3
+          description: Single 1, double 2, triple 3, outer bull 1, inner bull 2, miss 0
+        points:
+          type: integer
+          minimum: 0
+          maximum: 60
+          description: |
+            Nominal points for the dart segment. Game state reflects bust and
+            checkout rules, including a bust that restores the turn-start score.
+        turnOutcome:
+          type: string
+          enum: [continue, next_player, checkout, bust]
+        remainingScore:
+          type: integer
+          minimum: 0
+    StartGameCommand:
+      type: object
+      additionalProperties: false
+      required: [variant, startingScore, doubleOut, players]
+      description: |
+        For double-out games, checkout must finish on a double or inner bull.
+        A bust (overshooting, leaving one with double-out enabled, or reaching
+        zero without a valid double-out) restores the turn-start score.
+      properties:
+        variant:
+          const: x01
+        startingScore:
+          type: integer
+          enum: [101, 201, 301, 501, 701, 1001]
+        doubleOut:
+          type: boolean
+        doubleIn:
+          type: boolean
+          default: false
+        players:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/PlayerInput'
+    PlayerInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+    PlayerState:
+      type: object
+      additionalProperties: false
+      required: [playerId, name, remainingScore, order]
+      properties:
+        playerId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        remainingScore:
+          type: integer
+          minimum: 0
+        order:
+          type: integer
+          minimum: 0
+    GameState:
+      type: object
+      additionalProperties: false
+      required:
+        - gameId
+        - variant
+        - startingScore
+        - doubleOut
+        - doubleIn
+        - status
+        - revision
+        - players
+        - currentPlayerId
+        - dartsInCurrentTurn
+      properties:
+        gameId:
+          type: string
+          format: uuid
+        variant:
+          const: x01
+        startingScore:
+          type: integer
+        doubleOut:
+          type: boolean
+        doubleIn:
+          type: boolean
+        status:
+          type: string
+          enum: [in_progress, completed]
+        revision:
+          type: integer
+          minimum: 1
+        players:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlayerState'
+        currentPlayerId:
+          type: [string, 'null']
+          format: uuid
+        dartsInCurrentTurn:
+          type: integer
+          minimum: 0
+          maximum: 3
+        winnerPlayerId:
+          type: [string, 'null']
+          format: uuid
+    UndoCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedGameRevision]
+      properties:
+        expectedGameRevision:
+          type: integer
+          minimum: 1
+          description: Game revision last read by the client
+    UndoResult:
+      type: object
+      additionalProperties: false
+      required: [game, undoneObservationId]
+      properties:
+        game:
+          $ref: '#/components/schemas/GameState'
+        undoneObservationId:
+          type: string
+          format: uuid
+    Problem:
+      type: object
+      description: RFC 9457-style error details
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+        errorCode:
+          type: string

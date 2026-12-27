@@ -1,0 +1,116 @@
+from itertools import combinations
+import math
+from statistics import median
+
+
+_DEFAULT_TOLERANCE_MM = 25.0
+
+
+def fuse_board_predictions(
+    camera_results: list[dict[str, object]],
+    tolerance_mm: float = _DEFAULT_TOLERANCE_MM,
+) -> dict[str, object]:
+    if not math.isfinite(tolerance_mm) or tolerance_mm <= 0:
+        raise ValueError("Fusion tolerance must be a positive finite distance")
+
+    points = []
+    for result in camera_results:
+        board_point = result.get("boardMm")
+        if result.get("status") != "candidate" or not isinstance(board_point, dict):
+            continue
+        x, y = board_point.get("x"), board_point.get("y")
+        if (
+            not isinstance(x, (int, float))
+            or isinstance(x, bool)
+            or not math.isfinite(x)
+            or not isinstance(y, (int, float))
+            or isinstance(y, bool)
+            or not math.isfinite(y)
+        ):
+            continue
+        points.append((int(result["cameraId"]), float(x), float(y)))
+
+    if not points:
+        return {
+            "status": "no_candidates",
+            "boardMm": None,
+            "cameraIds": [],
+            "outlierCameraIds": [],
+            "maxDisagreementMm": None,
+            "toleranceMm": tolerance_mm,
+            "reviewRequired": True,
+            "detail": "No calibrated camera candidate is available to combine",
+        }
+
+    if len(points) == 1:
+        return {
+            "status": "single_view",
+            "boardMm": None,
+            "cameraIds": [points[0][0]],
+            "outlierCameraIds": [],
+            "maxDisagreementMm": None,
+            "toleranceMm": tolerance_mm,
+            "reviewRequired": True,
+            "detail": "Only one calibrated camera produced a candidate",
+        }
+
+    camera_ids = {point[0] for point in points}
+    if len(camera_ids) != len(points):
+        raise ValueError("Only one board prediction per camera can be fused")
+
+    clusters = set()
+    for size in range(len(points), 1, -1):
+        for group in combinations(points, size):
+            if all(
+                math.hypot(first[1] - second[1], first[2] - second[2])
+                <= tolerance_mm
+                for first, second in combinations(group, 2)
+            ):
+                clusters.add(tuple(sorted(point[0] for point in group)))
+    largest_size = max((len(cluster) for cluster in clusters), default=1)
+    largest_clusters = [
+        cluster for cluster in clusters if len(cluster) == largest_size
+    ]
+    all_disagreements = [
+        math.hypot(first[1] - second[1], first[2] - second[2])
+        for first, second in combinations(points, 2)
+    ]
+    max_disagreement = max(all_disagreements)
+
+    if not largest_clusters or largest_size < 2 or len(largest_clusters) != 1:
+        return {
+            "status": "disagreement",
+            "boardMm": None,
+            "cameraIds": [],
+            "outlierCameraIds": sorted(camera_ids),
+            "maxDisagreementMm": max_disagreement,
+            "toleranceMm": tolerance_mm,
+            "reviewRequired": True,
+            "detail": "Camera estimates do not establish a unique agreeing pair",
+        }
+
+    agreeing_ids = list(largest_clusters[0])
+    agreeing_points = [point for point in points if point[0] in agreeing_ids]
+    fused_point = {
+        "x": float(median(point[1] for point in agreeing_points)),
+        "y": float(median(point[2] for point in agreeing_points)),
+    }
+    inlier_disagreements = [
+        math.hypot(first[1] - second[1], first[2] - second[2])
+        for first, second in combinations(agreeing_points, 2)
+    ]
+    outliers = sorted(camera_ids - set(agreeing_ids))
+    return {
+        "status": "outlier_review" if outliers else "agreement",
+        "boardMm": fused_point,
+        "cameraIds": agreeing_ids,
+        "outlierCameraIds": outliers,
+        "maxDisagreementMm": max(inlier_disagreements, default=0.0),
+        "toleranceMm": tolerance_mm,
+        "reviewRequired": True,
+        "detail": (
+            "An outlier camera was excluded; review the estimate"
+            if outliers
+            else "Camera estimates agree; manual review is still required"
+        ),
+    }

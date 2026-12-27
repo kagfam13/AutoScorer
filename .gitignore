@@ -1,0 +1,18 @@
+# Python environments and generated files
+**/.venv/
+**/venv/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# Local settings and runtime state
+.env
+.env.*
+!.env.example
+**/calibrations.json
+*.sqlite
+*.sqlite3
+*.sqlite3-*

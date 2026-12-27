@@ -1,0 +1,450 @@
+{
+  "formatVersion": 2,
+  "description": "Manually labeled dart throws",
+  "recordedAtUtc": "2026-12-27T14:58:12+00:00",
+  "provenance": "Recorded with the guided fixture workflow. Every transition has per-camera before/after images. Each dart's labelSource identifies how its manually supplied board coordinate was obtained.",
+  "maximumTipErrorMm": 25.0,
+  "negativeTransitions": [
+    {
+      "sampleIndex": 1,
+      "label": "no_new_dart",
+      "views": [
+        {
+          "cameraId": 1,
+          "beforeImage": "negative-01/before/camera-1.jpg",
+          "afterImage": "negative-01/after/camera-1.jpg",
+          "changeRegions": []
+        },
+        {
+          "cameraId": 2,
+          "beforeImage": "negative-01/before/camera-2.jpg",
+          "afterImage": "negative-01/after/camera-2.jpg",
+          "changeRegions": []
+        },
+        {
+          "cameraId": 3,
+          "beforeImage": "negative-01/before/camera-3.jpg",
+          "afterImage": "negative-01/after/camera-3.jpg",
+          "changeRegions": []
+        }
+      ]
+    },
+    {
+      "sampleIndex": 2,
+      "label": "no_new_dart",
+      "views": [
+        {
+          "cameraId": 1,
+          "beforeImage": "negative-02/before/camera-1.jpg",
+          "afterImage": "negative-02/after/camera-1.jpg",
+          "changeRegions": []
+        },
+        {
+          "cameraId": 2,
+          "beforeImage": "negative-02/before/camera-2.jpg",
+          "afterImage": "negative-02/after/camera-2.jpg",
+          "changeRegions": []
+        },
+        {
+          "cameraId": 3,
+          "beforeImage": "negative-02/before/camera-3.jpg",
+          "afterImage": "negative-02/after/camera-3.jpg",
+          "changeRegions": []
+        }
+      ]
+    }
+  ],
+  "emptyBoardImages": {
+    "1": "empty/camera-1.jpg",
+    "2": "empty/camera-2.jpg",
+    "3": "empty/camera-3.jpg"
+  },
+  "cameras": [
+    {
+      "cameraId": 1,
+      "imageWidth": 1280,
+      "imageHeight": 720,
+      "homography": [
+        [
+          0.16554602566861307,
+          0.3033124162846866,
+          -261.416369548205
+        ],
+        [
+          0.133988986122657,
+          -0.3219944601759488,
+          86.06906239689653
+        ],
+        [
+          -3.023763138509432e-05,
+          -0.0009627086570442347,
+          0.9999999999999999
+        ]
+      ]
+    },
+    {
+      "cameraId": 2,
+      "imageWidth": 1280,
+      "imageHeight": 720,
+      "homography": [
+        [
+          0.17095752571896575,
+          -0.3442131740194526,
+          86.15663830888845
+        ],
+        [
+          -0.14675829239848887,
+          -0.3080695678978266,
+          257.0444518412033
+        ],
+        [
+          8.78940070268268e-05,
+          -0.0010209886472317162,
+          1.0
+        ]
+      ]
+    },
+    {
+      "cameraId": 3,
+      "imageWidth": 1280,
+      "imageHeight": 720,
+      "homography": [
+        [
+          -0.1569274579989592,
+          0.3937579358811476,
+          -68.18040418891675
+        ],
+        [
+          0.15921814213257388,
+          0.38887315274234724,
+          -275.6178209369391
+        ],
+        [
+          4.337927420983193e-05,
+          -0.0012873545820717071,
+          1.0
+        ]
+      ]
+    }
+  ],
+  "darts": [
+    {
+      "dartIndex": 1,
+      "targetBoardMm": {
+        "x": -31.632914090812164,
+        "y": 69.62481347260712
+      },
+      "labelSource": "manual_board",
+      "views": [
+        {
+          "cameraId": 1,
+          "beforeImage": "dart-01/before/camera-1.jpg",
+          "afterImage": "dart-01/after/camera-1.jpg",
+          "changeRegions": [
+            [
+              776,
+              615,
+              115,
+              93
+            ],
+            [
+              722,
+              508,
+              31,
+              26
+            ],
+            [
+              679,
+              419,
+              33,
+              45
+            ],
+            [
+              705,
+              474,
+              27,
+              27
+            ],
+            [
+              740,
+              544,
+              27,
+              18
+            ],
+            [
+              758,
+              573,
+              17,
+              12
+            ]
+          ],
+          "tipVisible": true
+        },
+        {
+          "cameraId": 2,
+          "beforeImage": "dart-01/before/camera-2.jpg",
+          "afterImage": "dart-01/after/camera-2.jpg",
+          "changeRegions": [
+            [
+              280,
+              614,
+              83,
+              106
+            ],
+            [
+              354,
+              553,
+              45,
+              62
+            ],
+            [
+              397,
+              529,
+              22,
+              28
+            ],
+            [
+              427,
+              506,
+              8,
+              7
+            ]
+          ],
+          "tipVisible": true
+        },
+        {
+          "cameraId": 3,
+          "beforeImage": "dart-01/before/camera-3.jpg",
+          "afterImage": "dart-01/after/camera-3.jpg",
+          "changeRegions": [
+            [
+              835,
+              552,
+              54,
+              168
+            ],
+            [
+              810,
+              454,
+              34,
+              95
+            ],
+            [
+              892,
+              687,
+              21,
+              23
+            ],
+            [
+              913,
+              712,
+              8,
+              8
+            ]
+          ],
+          "tipVisible": true
+        }
+      ]
+    },
+    {
+      "dartIndex": 2,
+      "targetBoardMm": {
+        "x": -2.2546720670786726,
+        "y": 114.55624245008175
+      },
+      "labelSource": "manual_board",
+      "views": [
+        {
+          "cameraId": 1,
+          "beforeImage": "dart-02/before/camera-1.jpg",
+          "afterImage": "dart-02/after/camera-1.jpg",
+          "changeRegions": [
+            [
+              916,
+              552,
+              121,
+              142
+            ],
+            [
+              830,
+              419,
+              59,
+              72
+            ],
+            [
+              877,
+              496,
+              45,
+              42
+            ],
+            [
+              1076,
+              687,
+              30,
+              33
+            ]
+          ],
+          "tipVisible": true
+        },
+        {
+          "cameraId": 2,
+          "beforeImage": "dart-02/before/camera-2.jpg",
+          "afterImage": "dart-02/after/camera-2.jpg",
+          "changeRegions": [
+            [
+              115,
+              564,
+              185,
+              156
+            ],
+            [
+              290,
+              452,
+              82,
+              110
+            ]
+          ],
+          "tipVisible": true
+        },
+        {
+          "cameraId": 3,
+          "beforeImage": "dart-02/before/camera-3.jpg",
+          "afterImage": "dart-02/after/camera-3.jpg",
+          "changeRegions": [
+            [
+              817,
+              531,
+              35,
+              189
+            ],
+            [
+              813,
+              512,
+              9,
+              10
+            ]
+          ],
+          "tipVisible": true
+        }
+      ]
+    },
+    {
+      "dartIndex": 3,
+      "targetBoardMm": {
+        "x": -35.08917785831022,
+        "y": 130.97349534569742
+      },
+      "labelSource": "manual_board",
+      "views": [
+        {
+          "cameraId": 1,
+          "beforeImage": "dart-03/before/camera-1.jpg",
+          "afterImage": "dart-03/after/camera-1.jpg",
+          "changeRegions": [
+            [
+              924,
+              602,
+              69,
+              80
+            ],
+            [
+              964,
+              610,
+              111,
+              60
+            ],
+            [
+              804,
+              343,
+              80,
+              124
+            ],
+            [
+              877,
+              487,
+              42,
+              51
+            ],
+            [
+              910,
+              554,
+              33,
+              45
+            ]
+          ],
+          "tipVisible": true
+        },
+        {
+          "cameraId": 2,
+          "beforeImage": "dart-03/before/camera-2.jpg",
+          "afterImage": "dart-03/after/camera-2.jpg",
+          "changeRegions": [
+            [
+              168,
+              541,
+              90,
+              134
+            ],
+            [
+              79,
+              686,
+              60,
+              34
+            ],
+            [
+              272,
+              449,
+              40,
+              53
+            ],
+            [
+              250,
+              504,
+              36,
+              37
+            ]
+          ],
+          "tipVisible": true
+        },
+        {
+          "cameraId": 3,
+          "beforeImage": "dart-03/before/camera-3.jpg",
+          "afterImage": "dart-03/after/camera-3.jpg",
+          "changeRegions": [
+            [
+              879,
+              545,
+              35,
+              151
+            ],
+            [
+              921,
+              695,
+              28,
+              25
+            ],
+            [
+              874,
+              513,
+              12,
+              17
+            ],
+            [
+              871,
+              483,
+              7,
+              16
+            ],
+            [
+              878,
+              534,
+              10,
+              8
+            ]
+          ],
+          "tipVisible": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,136 @@
+{
+  "dartIndex": 3,
+  "targetBoardMm": {
+    "x": -12.623463369572846,
+    "y": 157.7595395438073
+  },
+  "labelSource": "manual_board",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-03/before/camera-1.jpg",
+      "afterImage": "dart-03/after/camera-1.jpg",
+      "changeRegions": [
+        [
+          1103,
+          555,
+          177,
+          165
+        ],
+        [
+          927,
+          350,
+          80,
+          89
+        ],
+        [
+          1018,
+          434,
+          32,
+          44
+        ],
+        [
+          1063,
+          497,
+          20,
+          17
+        ],
+        [
+          1077,
+          513,
+          19,
+          17
+        ],
+        [
+          1091,
+          526,
+          15,
+          11
+        ],
+        [
+          909,
+          327,
+          15,
+          14
+        ]
+      ],
+      "tipVisible": true
+    },
+    {
+      "cameraId": 2,
+      "beforeImage": "dart-03/before/camera-2.jpg",
+      "afterImage": "dart-03/after/camera-2.jpg",
+      "changeRegions": [
+        [
+          0,
+          604,
+          73,
+          116
+        ],
+        [
+          124,
+          446,
+          83,
+          98
+        ],
+        [
+          0,
+          622,
+          37,
+          43
+        ],
+        [
+          210,
+          412,
+          40,
+          32
+        ],
+        [
+          74,
+          570,
+          24,
+          28
+        ],
+        [
+          250,
+          397,
+          13,
+          13
+        ],
+        [
+          0,
+          679,
+          6,
+          15
+        ]
+      ],
+      "tipVisible": true
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-03/before/camera-3.jpg",
+      "afterImage": "dart-03/after/camera-3.jpg",
+      "changeRegions": [
+        [
+          880,
+          545,
+          30,
+          83
+        ],
+        [
+          877,
+          534,
+          8,
+          9
+        ],
+        [
+          958,
+          712,
+          9,
+          8
+        ]
+      ],
+      "tipVisible": false
+    }
+  ]
+}

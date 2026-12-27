@@ -1,0 +1,112 @@
+{
+  "dartIndex": 2,
+  "targetBoardMm": {
+    "x": -23.856320613941534,
+    "y": -136.02288069352664
+  },
+  "labelSource": "manual_board",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-02/before/camera-1.jpg",
+      "afterImage": "dart-02/after/camera-1.jpg",
+      "changeRegions": [
+        [
+          408,
+          624,
+          24,
+          96
+        ]
+      ],
+      "tipVisible": true
+    },
+    {
+      "cameraId": 2,
+      "beforeImage": "dart-02/before/camera-2.jpg",
+      "afterImage": "dart-02/after/camera-2.jpg",
+      "changeRegions": [
+        [
+          738,
+          653,
+          23,
+          67
+        ]
+      ],
+      "tipVisible": true
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-02/before/camera-3.jpg",
+      "afterImage": "dart-02/after/camera-3.jpg",
+      "changeRegions": [
+        [
+          454,
+          593,
+          90,
+          127
+        ],
+        [
+          491,
+          583,
+          65,
+          85
+        ],
+        [
+          439,
+          333,
+          23,
+          54
+        ],
+        [
+          469,
+          490,
+          21,
+          30
+        ],
+        [
+          462,
+          461,
+          19,
+          26
+        ],
+        [
+          476,
+          523,
+          16,
+          16
+        ],
+        [
+          534,
+          653,
+          21,
+          35
+        ],
+        [
+          430,
+          298,
+          13,
+          15
+        ],
+        [
+          481,
+          544,
+          14,
+          7
+        ],
+        [
+          460,
+          451,
+          9,
+          10
+        ],
+        [
+          484,
+          569,
+          14,
+          7
+        ]
+      ],
+      "tipVisible": true
+    }
+  ]
+}

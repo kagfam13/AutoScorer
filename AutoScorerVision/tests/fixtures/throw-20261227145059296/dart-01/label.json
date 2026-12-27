@@ -1,0 +1,130 @@
+{
+  "dartIndex": 1,
+  "targetBoardMm": {
+    "x": -13.48752931144736,
+    "y": 30.74184608825408
+  },
+  "labelSource": "manual_board",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-01/before/camera-1.jpg",
+      "afterImage": "dart-01/after/camera-1.jpg",
+      "changeRegions": [
+        [
+          652,
+          503,
+          60,
+          94
+        ],
+        [
+          745,
+          682,
+          69,
+          38
+        ],
+        [
+          701,
+          598,
+          37,
+          59
+        ],
+        [
+          738,
+          663,
+          15,
+          11
+        ],
+        [
+          642,
+          487,
+          11,
+          13
+        ]
+      ],
+      "tipVisible": true
+    },
+    {
+      "cameraId": 2,
+      "beforeImage": "dart-01/before/camera-2.jpg",
+      "afterImage": "dart-01/after/camera-2.jpg",
+      "changeRegions": [
+        [
+          486,
+          526,
+          62,
+          123
+        ],
+        [
+          463,
+          669,
+          25,
+          28
+        ],
+        [
+          478,
+          652,
+          18,
+          13
+        ],
+        [
+          456,
+          709,
+          14,
+          11
+        ]
+      ],
+      "tipVisible": true
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-01/before/camera-3.jpg",
+      "afterImage": "dart-01/after/camera-3.jpg",
+      "changeRegions": [
+        [
+          757,
+          658,
+          45,
+          62
+        ],
+        [
+          722,
+          662,
+          26,
+          58
+        ],
+        [
+          728,
+          538,
+          19,
+          47
+        ],
+        [
+          716,
+          462,
+          16,
+          37
+        ],
+        [
+          723,
+          503,
+          13,
+          28
+        ],
+        [
+          755,
+          696,
+          11,
+          24
+        ],
+        [
+          742,
+          604,
+          6,
+          20
+        ]
+      ],
+      "tipVisible": true
+    }
+  ]
+}
