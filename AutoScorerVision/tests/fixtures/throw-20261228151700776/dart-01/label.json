@@ -1,0 +1,130 @@
+{
+  "dartIndex": 1,
+  "targetBoardMm": {
+    "x": -31.632914090812164,
+    "y": 134.42975911319547
+  },
+  "labelSource": "manual_board",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-01/before/camera-1.jpg",
+      "afterImage": "dart-01/after/camera-1.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          26,
+          659,
+          101,
+          61
+        ],
+        [
+          186,
+          516,
+          50,
+          68
+        ],
+        [
+          240,
+          441,
+          49,
+          70
+        ],
+        [
+          132,
+          675,
+          29,
+          45
+        ],
+        [
+          91,
+          652,
+          59,
+          68
+        ],
+        [
+          142,
+          643,
+          15,
+          8
+        ]
+      ]
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "dart-01/before/camera-0.jpg",
+      "afterImage": "dart-01/after/camera-0.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          888,
+          546,
+          21,
+          70
+        ],
+        [
+          889,
+          686,
+          26,
+          34
+        ],
+        [
+          922,
+          686,
+          33,
+          34
+        ],
+        [
+          884,
+          513,
+          12,
+          18
+        ],
+        [
+          882,
+          489,
+          7,
+          19
+        ],
+        [
+          886,
+          534,
+          12,
+          9
+        ]
+      ]
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-01/before/camera-3.jpg",
+      "afterImage": "dart-01/after/camera-3.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          930,
+          502,
+          219,
+          218
+        ],
+        [
+          826,
+          328,
+          122,
+          171
+        ],
+        [
+          1037,
+          652,
+          104,
+          68
+        ],
+        [
+          1048,
+          708,
+          11,
+          12
+        ]
+      ]
+    }
+  ]
+}

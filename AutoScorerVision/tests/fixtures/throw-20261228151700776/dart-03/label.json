@@ -1,0 +1,148 @@
+{
+  "dartIndex": 3,
+  "targetBoardMm": {
+    "x": -30.76884814893765,
+    "y": 55.799758402615
+  },
+  "labelSource": "manual_board",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-03/before/camera-1.jpg",
+      "afterImage": "dart-03/after/camera-1.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          401,
+          585,
+          28,
+          52
+        ],
+        [
+          423,
+          538,
+          22,
+          41
+        ],
+        [
+          389,
+          639,
+          23,
+          23
+        ],
+        [
+          371,
+          712,
+          15,
+          8
+        ],
+        [
+          386,
+          669,
+          16,
+          7
+        ],
+        [
+          442,
+          520,
+          7,
+          12
+        ]
+      ]
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "dart-03/before/camera-0.jpg",
+      "afterImage": "dart-03/after/camera-0.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          800,
+          672,
+          30,
+          48
+        ],
+        [
+          837,
+          669,
+          37,
+          51
+        ],
+        [
+          28,
+          573,
+          111,
+          37
+        ],
+        [
+          810,
+          557,
+          17,
+          50
+        ],
+        [
+          802,
+          488,
+          15,
+          37
+        ],
+        [
+          806,
+          530,
+          16,
+          24
+        ],
+        [
+          800,
+          451,
+          11,
+          29
+        ],
+        [
+          821,
+          615,
+          7,
+          20
+        ],
+        [
+          834,
+          710,
+          7,
+          10
+        ],
+        [
+          308,
+          655,
+          16,
+          6
+        ]
+      ]
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-03/before/camera-3.jpg",
+      "afterImage": "dart-03/after/camera-3.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          664,
+          438,
+          71,
+          220
+        ],
+        [
+          715,
+          681,
+          94,
+          39
+        ],
+        [
+          724,
+          663,
+          19,
+          15
+        ]
+      ]
+    }
+  ]
+}
