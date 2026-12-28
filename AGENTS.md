@@ -63,9 +63,15 @@ microservices, or a message broker without a concrete need.
 
 ## Current implementation
 
-`contracts\autoscorer-backend-v1.yaml` defines the proposed local Java REST API
-for vision observations, review/correction, and X01 game commands. It is a
-contract only; the Java backend and WebSocket transport are not implemented.
+`contracts\autoscorer-backend-v1.yaml` defines the local Java REST API
+for vision observations, review/correction, and X01 game commands. The Java
+backend implementation is in `AutoScorerBackend\`; WebSocket transport and
+the Angular application are not implemented.
+
+The Java backend uses Spring Boot, SQLite, and Java 21. It owns scoring and
+game state, including review/correction, X01 turn rules, and undo. Run its
+tests and service from `AutoScorerBackend` with `.\mvnw.cmd test` and
+`.\mvnw.cmd spring-boot:run`.
 
 The initial Python component lives in `AutoScorerVision\`:
 
@@ -203,9 +209,9 @@ are ranking margins, not probabilities, and predictions require manual review.
 Lighting changes, shadows, and movement may produce false candidates. Do not
 automatically record scores.
 The Python producer sends only vision observations; scoring and game state
-remain the Java backend's responsibility. The Java receiver is not implemented
-in this workspace, so live delivery is only verified against a local HTTP test
-server. The current camera and calibration API remains a local development
+remain the Java backend's responsibility. Python delivery has been tested
+against a local HTTP receiver; Java API and scoring flows have integration
+tests. The current camera and calibration API remains a local development
 interface.
 
 Run the vision unit tests from `AutoScorerVision`:
@@ -247,7 +253,7 @@ marking real board landmarks.
 - Keep interfaces and persisted formats versionable. Make API errors visible;
   avoid fallback behavior that looks like a successful detection.
 - Preserve existing user changes and follow the conventions of the component
-  being edited. The project root has not been confirmed as a Git repository.
+  being edited.
 - After Python changes, run the focused tests above. For the camera service,
   also check `/health`, `/cameras`, and `/docs`; validate camera behavior with
   the actual USB hardware when available.
@@ -261,8 +267,9 @@ marking real board landmarks.
 3. Validate the narrow-end candidates against manually clicked tips across all
    three calibrated views; collect real single-dart and grouped-dart examples
    and improve localization using that ground truth.
-4. Implement multi-camera fusion with confidence and occlusion handling.
-5. Define and version the Python-to-Java event contract; add delivery,
-   reconnection, deduplication, and review behavior.
-6. Implement the Java scoring/persistence APIs and Angular game/setup/review
-   screens; integrate end-to-end before enabling automatic score recording.
+4. Validate multi-camera fusion against real throws, difficult occlusions, and
+   manually verified entry points; keep scores review-only until evidence is
+   broad enough to support stronger conclusions.
+5. Build the Angular game, setup, and observation-review screens on the Java
+   REST API. Define a separate live-update contract if WebSocket delivery is
+   needed.

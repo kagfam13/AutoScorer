@@ -2,8 +2,8 @@
 
 AutoScorer is a local steel-tip darts scoring prototype. Three USB cameras
 observe the board; a Python/OpenCV service estimates dart entry points; the
-planned Java backend owns scoring and game state; and the planned Angular
-frontend presents the game and review workflows.
+Java backend owns scoring and game state; and the planned Angular frontend
+presents the game and review workflows.
 
 ## Architecture and status
 
@@ -21,17 +21,17 @@ frontend presents the game and review workflows.
                                          Angular frontend
 ```
 
-Currently, `AutoScorerVision` implements camera capture, calibration,
-experimental dart-tip localization, conservative multi-camera fusion, and a
-local calibration/review page. It can submit a user-selected estimate to the
-versioned backend contract in `contracts/autoscorer-backend-v1.yaml`. Failed
-deliveries are kept in a local SQLite outbox for retry.
+`AutoScorerVision` implements camera capture, calibration, experimental
+dart-tip localization, conservative multi-camera fusion, and a local
+calibration/review page. `AutoScorerBackend` implements the Java REST receiver,
+SQLite persistence, review/correction, X01 scoring, and undo according to the
+contract in `contracts/autoscorer-backend-v1.yaml`. The Angular frontend and
+WebSocket updates are not implemented yet.
 
-The Java receiver and Angular application are not yet present. Vision results
-are observations, not confirmed scores: the model is experimental, its ranking
-margin is not a probability, calibration does not correct lens distortion, and
-all estimates require review. Do not use this prototype to record scores
-automatically.
+Vision results are observations, not confirmed scores: the model is
+experimental, its ranking margin is not a probability, calibration does not
+correct lens distortion, and estimates require human review. Do not use this
+prototype to record scores automatically.
 
 ## Run the vision service on Windows
 
@@ -50,6 +50,22 @@ The service binds to `127.0.0.1:8765` by default. Open
 <http://127.0.0.1:8765/calibration> for camera setup and estimates; API
 documentation is at <http://127.0.0.1:8765/docs>.
 
+## Run the Java backend
+
+Requires a Java 21 JDK. In a separate PowerShell terminal:
+
+```powershell
+Set-Location AutoScorerBackend
+.\mvnw.cmd test
+.\mvnw.cmd spring-boot:run
+```
+
+The backend listens on `127.0.0.1:8080` by default and stores data in
+`%LOCALAPPDATA%\AutoScorer\Backend\autoscorer.sqlite3`. Set
+`AUTOSCORER_BACKEND_PORT` or `AUTOSCORER_DATABASE_PATH` to override these
+defaults. Full Java API details are in
+[`AutoScorerBackend/README.md`](AutoScorerBackend/README.md).
+
 Before trying the model, calibrate each camera, capture a baseline with the
 board clear, then throw one dart. Review the estimates before using **Queue
 reviewed estimate for Java**. Set a fresh baseline before each later throw and
@@ -58,7 +74,8 @@ leave earlier darts in place.
 ## Backend observation delivery
 
 The Python service sends observations to
-`POST http://127.0.0.1:8080/api/v1/vision/observations` by default. Configure:
+`POST http://127.0.0.1:8080/api/v1/vision/observations` by default. Start the
+Java backend to receive them. Configure:
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -80,8 +97,8 @@ Run the vision tests from `AutoScorerVision`:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Delivery tests use a local mock HTTP server. End-to-end delivery cannot be
-tested until the Java receiver is available.
+Python delivery tests use a local mock HTTP server. The Java backend has its
+own integration tests and can be run alongside the Python vision service.
 
 ## License
 

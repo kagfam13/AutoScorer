@@ -99,9 +99,9 @@ produces a verified dart entry point. The changed-region preview maps box
 centers, not impacts. Lighting changes, shadows, movement, and old baselines
 can cause false candidates.
 Multi-camera estimates remain conservative and manual-review-only. The Python
-service can queue and deliver observations, but the Java receiver is not yet
-present in this workspace; with no receiver running, events remain in the
-outbox until retried.
+service can queue and deliver observations to the Java backend. If the backend
+is stopped, events remain in the outbox until it is available and the retry
+action is used.
 
 ## Guided fixture recording
 
