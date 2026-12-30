@@ -2,8 +2,8 @@
 
 AutoScorer is a local steel-tip darts scoring prototype. Three USB cameras
 observe the board; a Python/OpenCV service estimates dart entry points; the
-Java backend owns scoring and game state; and the planned Angular frontend
-presents the game and review workflows.
+Java backend owns scoring and game state; and the Angular frontend presents
+the game and review workflows.
 
 ## Architecture and status
 
@@ -25,8 +25,11 @@ presents the game and review workflows.
 dart-tip localization, conservative multi-camera fusion, and a local
 calibration/review page. `AutoScorerBackend` implements the Java REST receiver,
 SQLite persistence, review/correction, X01 scoring, and undo according to the
-contract in `contracts/autoscorer-backend-v1.yaml`. The Angular frontend and
-WebSocket updates are not implemented yet.
+contract in `contracts/autoscorer-backend-v1.yaml`. The Angular frontend in
+`AutoScorerFrontend` provides X01 game setup, score display, manual observation
+review, camera status, and undo.
+WebSocket updates and persistent game history are not implemented; the
+dashboard currently refreshes its REST data every four seconds.
 
 Vision results are observations, not confirmed scores: the model is
 experimental, its ranking margin is not a probability, calibration does not
@@ -65,6 +68,23 @@ The backend listens on `127.0.0.1:8080` by default and stores data in
 `AUTOSCORER_BACKEND_PORT` or `AUTOSCORER_DATABASE_PATH` to override these
 defaults. Full Java API details are in
 [`AutoScorerBackend/README.md`](AutoScorerBackend/README.md).
+
+## Run the Angular frontend
+
+Requires Node.js and npm. Start the Java backend and Python vision service as
+described above, then in another PowerShell terminal:
+
+```powershell
+Set-Location AutoScorerFrontend
+npm install
+npm start
+```
+
+Open <http://localhost:4200>. The development server proxies `/api` to the
+Java backend at `127.0.0.1:8080` and the Python vision routes at
+`127.0.0.1:8765`. The camera setup link opens the existing calibration page;
+its root-relative API calls also pass through the proxy. The UI only changes
+game state after an explicit confirm or correction.
 
 Before trying the model, calibrate each camera, capture a baseline with the
 board clear, then throw one dart. Review the estimates before using **Queue
