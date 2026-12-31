@@ -1,5 +1,6 @@
 package com.autoscorer.backend.api;
 
+import com.autoscorer.backend.events.LiveEventType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
@@ -69,7 +70,17 @@ public final class ApiModels {
             VisionObservation visionObservation,
             PointMm reviewedBoardPointMm,
             ScoringResult scoringResult,
-            String rejectionReason) {}
+            String rejectionReason,
+            String source,
+            String reviewReason,
+            SegmentPreview proposedSegment) {}
+
+    public record SegmentPreview(
+            String segment,
+            Integer segmentNumber,
+            int multiplier,
+            int points,
+            double boundaryDistanceMm) {}
 
     public record ReviewCommand(
             @Min(1) int expectedObservationRevision,
@@ -132,6 +143,40 @@ public final class ApiModels {
     public record UndoCommand(@Min(1) int expectedGameRevision) {}
 
     public record UndoResult(GameState game, UUID undoneObservationId) {}
+
+    public record ManualDartCommand(
+            @Min(1) int expectedGameRevision,
+            @NotNull @Valid PointMm boardPointMm,
+            @NotBlank @Size(max = 500) String reason) {}
+
+    public record DartRecord(
+            int sequence,
+            UUID observationId,
+            UUID playerId,
+            String playerName,
+            String source,
+            boolean active,
+            PointMm boardPointMm,
+            ScoringResult scoringResult,
+            OffsetDateTime recordedAt) {}
+
+    public record DartHistory(List<DartRecord> items) {}
+
+    /** Data of a change notification on the event stream. Every property is always present. */
+    public record LiveEvent(
+            LiveEventType type,
+            long sequence,
+            OffsetDateTime occurredAt,
+            UUID gameId,
+            UUID observationId,
+            Integer revision,
+            String state) {}
+
+    /** Data of the {@code ready} event, the first frame of every event stream. */
+    public record StreamReady(
+            String type,
+            OffsetDateTime serverTime,
+            int heartbeatSeconds) {}
 
     public record Problem(
             String type,

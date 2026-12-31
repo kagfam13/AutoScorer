@@ -11,6 +11,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.sqlite.SQLiteConfig;
 import org.sqlite.SQLiteDataSource;
 
 import javax.sql.DataSource;
@@ -33,7 +34,26 @@ public class BackendConfiguration {
             throw new IllegalStateException("Could not create database directory", exception);
         }
 
-        SQLiteDataSource dataSource = new SQLiteDataSource();
+        return sqliteDataSource(path);
+    }
+
+    /**
+     * SQLite is not pooled here, so every setting must be applied when a connection is
+     * opened; executing PRAGMA statements once would only affect a single connection.
+     */
+    public static SQLiteDataSource sqliteDataSource(Path path) {
+        SQLiteConfig config = new SQLiteConfig();
+        config.enforceForeignKeys(true);
+        config.setBusyTimeout(5000);
+        config.setJournalMode(SQLiteConfig.JournalMode.WAL);
+        config.setSynchronous(SQLiteConfig.SynchronousMode.NORMAL);
+        // The services serialize writers with synchronized methods that run inside Spring's
+        // transaction, so a deferred transaction can start on a stale snapshot and fail with
+        // SQLITE_BUSY. Taking the write lock at BEGIN makes a competing writer wait and then
+        // see the committed state, which turns a duplicate command into a 409.
+        config.setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE);
+
+        SQLiteDataSource dataSource = new SQLiteDataSource(config);
         dataSource.setUrl("jdbc:sqlite:" + path);
         return dataSource;
     }
@@ -66,7 +86,9 @@ public class BackendConfiguration {
                                 "http://127.0.0.1:4200",
                                 "http://localhost:4200")
                         .allowedMethods("GET", "POST", "OPTIONS")
-                        .allowedHeaders("Content-Type");
+                        // EventSource sends Last-Event-ID when it reconnects, which makes a
+                        // cross-origin request preflighted even though the stream ignores it.
+                        .allowedHeaders("Content-Type", "Last-Event-ID");
             }
         };
     }

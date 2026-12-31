@@ -1,8 +1,10 @@
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from uuid import uuid4
 
@@ -10,7 +12,9 @@ from autoscorervision.backend_client import (
     BackendDeliveryError,
     BackendObservationClient,
     ObservationOutbox,
+    OutboxDispatcher,
     build_vision_observation,
+    retry_delay_seconds,
 )
 
 
@@ -165,6 +169,103 @@ class ObservationOutboxTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "different payload"):
             outbox.enqueue(changed)
+
+
+class OutboxDispatcherTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.database_path = Path(self.temp_dir.name) / "outbox.sqlite3"
+        self.backend_online = False
+
+    def _sender(self, payload: dict[str, object]) -> dict[str, object]:
+        if not self.backend_online:
+            raise BackendDeliveryError("backend is offline")
+        return _receipt(payload["eventId"])
+
+    def _queue_one(self) -> tuple[ObservationOutbox, str]:
+        outbox = ObservationOutbox(
+            self.database_path, "http://127.0.0.1:8080", sender=self._sender
+        )
+        queued = outbox.enqueue(build_vision_observation(make_prediction()))
+        return outbox, str(queued["eventId"])
+
+    def test_retry_delay_grows_and_is_capped(self) -> None:
+        self.assertEqual(retry_delay_seconds(0), 0.0)
+        self.assertEqual(
+            [retry_delay_seconds(attempts) for attempts in (1, 2, 3)], [2.0, 4.0, 8.0]
+        )
+        self.assertEqual(retry_delay_seconds(50), 30.0)
+
+    def test_backoff_gates_which_events_are_due(self) -> None:
+        outbox, event_id = self._queue_one()
+        self.assertEqual(outbox.due_event_ids(), [event_id])
+
+        outbox.deliver(event_id)
+        last_attempt = datetime.fromisoformat(
+            outbox.get(event_id)["lastAttemptAt"].replace("Z", "+00:00")
+        )
+
+        self.assertEqual(outbox.due_event_ids(last_attempt + timedelta(seconds=1)), [])
+        self.assertEqual(
+            outbox.due_event_ids(last_attempt + timedelta(seconds=2.5)), [event_id]
+        )
+        self.assertEqual(outbox.counts(), {"pending": 1, "failed": 0})
+
+    def test_dispatcher_delivers_once_the_backend_recovers(self) -> None:
+        outbox, event_id = self._queue_one()
+        dispatcher = OutboxDispatcher(outbox)
+
+        with self.assertLogs("autoscorervision.backend_client", level="WARNING"):
+            self.assertEqual(dispatcher.run_once(), 0)
+        self.backend_online = True
+        self.assertEqual(dispatcher.run_once(), 0, "still inside the backoff window")
+        later = datetime.now(timezone.utc) + timedelta(seconds=60)
+        self.assertEqual(dispatcher.run_once(later), 1)
+
+        self.assertEqual(outbox.get(event_id)["state"], "delivered")
+        self.assertEqual(outbox.counts(), {"pending": 0, "failed": 0})
+
+    def test_failed_events_are_counted_and_never_retried(self) -> None:
+        outbox = ObservationOutbox(
+            self.database_path,
+            "http://127.0.0.1:8080",
+            sender=lambda _: (_ for _ in ()).throw(
+                BackendDeliveryError("rejected", status_code=422, retryable=False)
+            ),
+        )
+        queued = outbox.enqueue(build_vision_observation(make_prediction()))
+        outbox.deliver(str(queued["eventId"]))
+
+        self.assertEqual(outbox.counts(), {"pending": 0, "failed": 1})
+        self.assertEqual(
+            outbox.due_event_ids(datetime.now(timezone.utc) + timedelta(hours=1)), []
+        )
+
+    def test_database_file_is_not_left_open(self) -> None:
+        outbox, event_id = self._queue_one()
+        outbox.deliver(event_id)
+        outbox.counts()
+        outbox.pending()
+        outbox.due_event_ids()
+
+        # Windows refuses to delete a file that still has an open handle.
+        self.database_path.unlink()
+
+    def test_background_thread_delivers_and_stops(self) -> None:
+        self.backend_online = True
+        outbox, event_id = self._queue_one()
+        dispatcher = OutboxDispatcher(outbox, interval_seconds=0.05)
+        dispatcher.start()
+        self.addCleanup(dispatcher.stop)
+        dispatcher.wake()
+
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and outbox.get(event_id)["state"] != "delivered":
+            time.sleep(0.02)
+
+        self.assertEqual(outbox.get(event_id)["state"], "delivered")
+        dispatcher.stop()
 
 
 class BackendObservationClientTests(unittest.TestCase):

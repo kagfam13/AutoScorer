@@ -1,9 +1,52 @@
-from itertools import combinations
+from collections.abc import Mapping, Sequence
+from itertools import combinations, product
 import math
 from statistics import median
 
 
 _DEFAULT_TOLERANCE_MM = 25.0
+_MAX_COMBINATIONS = 5000
+
+
+def select_consistent_candidates(
+    candidates_by_camera: Mapping[int, Sequence[Mapping[str, float]]],
+    tolerance_mm: float = _DEFAULT_TOLERANCE_MM,
+) -> dict[int, int]:
+    """Choose one ranked candidate per camera for the largest agreeing set of cameras.
+
+    A camera's top candidate is sometimes a spurious line while its second or
+    third is the real tip; considering a few candidates per camera finds the
+    combination the cameras agree on. Returns camera id -> index into that
+    camera's ranked list, only for cameras in the chosen set (at least two), or
+    an empty dict. Larger sets win, then better-ranked candidates, then a
+    tighter spread. Each candidate is a board point with "x" and "y".
+    """
+    if not math.isfinite(tolerance_mm) or tolerance_mm <= 0:
+        raise ValueError("Fusion tolerance must be a positive finite distance")
+    cameras = sorted(camera_id for camera_id, found in candidates_by_camera.items() if found)
+    for size in range(len(cameras), 1, -1):
+        best: tuple[float, dict[int, int]] | None = None
+        for subset in combinations(cameras, size):
+            ranges = [range(len(candidates_by_camera[camera_id])) for camera_id in subset]
+            if math.prod(len(r) for r in ranges) > _MAX_COMBINATIONS:
+                continue
+            for picks in product(*ranges):
+                points = [
+                    candidates_by_camera[camera_id][index]
+                    for camera_id, index in zip(subset, picks)
+                ]
+                spread = max(
+                    math.hypot(a["x"] - b["x"], a["y"] - b["y"])
+                    for a, b in combinations(points, 2)
+                )
+                if spread > tolerance_mm:
+                    continue
+                cost = sum(picks) + spread / tolerance_mm
+                if best is None or cost < best[0]:
+                    best = (cost, dict(zip(subset, picks)))
+        if best is not None:
+            return best[1]
+    return {}
 
 
 def fuse_board_predictions(

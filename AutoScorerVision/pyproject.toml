@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "autoscorer-vision"
-version = "0.1.0"
-description = "USB camera capture and dart-detection prototype for AutoScorer"
+version = "0.2.0"
+description = "USB camera capture, calibration and autonomous dart detection for AutoScorer"
 requires-python = ">=3.10"
 
 [tool.setuptools]

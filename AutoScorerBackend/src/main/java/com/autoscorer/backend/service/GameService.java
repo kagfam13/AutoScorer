@@ -1,8 +1,10 @@
 package com.autoscorer.backend.service;
 
 import com.autoscorer.backend.api.ApiModels.*;
+import com.autoscorer.backend.events.LiveChange;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -14,6 +16,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+import static com.autoscorer.backend.events.LiveEventType.GAME_CREATED;
+import static com.autoscorer.backend.events.LiveEventType.GAME_UPDATED;
+import static com.autoscorer.backend.events.LiveEventType.OBSERVATION_UPDATED;
+import static com.autoscorer.backend.service.ContractValues.*;
+
 @Service
 public class GameService {
     private static final List<Integer> ALLOWED_STARTING_SCORES =
@@ -22,11 +29,17 @@ public class GameService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final DartboardScorer scorer;
+    private final ApplicationEventPublisher events;
 
-    public GameService(JdbcTemplate jdbc, ObjectMapper objectMapper, DartboardScorer scorer) {
+    public GameService(
+            JdbcTemplate jdbc,
+            ObjectMapper objectMapper,
+            DartboardScorer scorer,
+            ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.scorer = scorer;
+        this.events = events;
     }
 
     @Transactional
@@ -61,7 +74,7 @@ public class GameService {
                 command.startingScore(),
                 command.doubleOut(),
                 Boolean.TRUE.equals(command.doubleIn()),
-                "in_progress",
+                GAME_IN_PROGRESS,
                 1,
                 List.copyOf(players),
                 players.getFirst().playerId(),
@@ -81,6 +94,8 @@ public class GameService {
                 toJson(snapshot),
                 now.toString(),
                 now.toString());
+        events.publishEvent(LiveChange.game(
+                GAME_CREATED, gameId, null, snapshot.revision(), snapshot.status()));
         return snapshot.toApi();
     }
 
@@ -117,7 +132,7 @@ public class GameService {
             PointMm point) {
         GameSnapshot before = getSnapshot(gameId);
         assertCurrentRevision(before, expectedRevision);
-        if (!"in_progress".equals(before.status())) {
+        if (!GAME_IN_PROGRESS.equals(before.status())) {
             throw conflict("The game is not in progress");
         }
         ScoringResult nominal = scorer.score(point);
@@ -152,31 +167,33 @@ public class GameService {
         GameSnapshot after;
         String outcome;
         if (checkout) {
-            outcome = "checkout";
+            outcome = OUTCOME_CHECKOUT;
             after = new GameSnapshot(
                     before.gameId(), before.startingScore(), before.doubleOut(),
-                    before.doubleIn(), "completed", before.revision() + 1,
+                    before.doubleIn(), GAME_COMPLETED, before.revision() + 1,
                     changedPlayers, null, nextDartCount, before.turnStartScore(),
                     List.copyOf(opened), current.playerId());
         } else if (bust || nextDartCount >= 3) {
-            outcome = bust ? "bust" : "next_player";
+            outcome = bust ? OUTCOME_BUST : OUTCOME_NEXT_PLAYER;
             int nextIndex = (current.order() + 1) % before.players().size();
             GamePlayerSnapshot nextPlayer = changedPlayers.get(nextIndex);
             after = new GameSnapshot(
                     before.gameId(), before.startingScore(), before.doubleOut(),
-                    before.doubleIn(), "in_progress", before.revision() + 1,
+                    before.doubleIn(), GAME_IN_PROGRESS, before.revision() + 1,
                     changedPlayers, nextPlayer.playerId(), 0, nextPlayer.remainingScore(),
                     List.copyOf(opened), null);
         } else {
-            outcome = "continue";
+            outcome = OUTCOME_CONTINUE;
             after = new GameSnapshot(
                     before.gameId(), before.startingScore(), before.doubleOut(),
-                    before.doubleIn(), "in_progress", before.revision() + 1,
+                    before.doubleIn(), GAME_IN_PROGRESS, before.revision() + 1,
                     changedPlayers, current.playerId(), nextDartCount,
                     before.turnStartScore(), List.copyOf(opened), null);
         }
 
         persistDart(before, after, observationId);
+        events.publishEvent(LiveChange.game(
+                GAME_UPDATED, gameId, observationId, after.revision(), after.status()));
         return new ScoringResult(
                 nominal.segment(), nominal.segmentNumber(), nominal.multiplier(),
                 nominal.points(), outcome, resultRemaining);
@@ -186,7 +203,7 @@ public class GameService {
     public synchronized UndoResult undo(UUID gameId, int expectedRevision) {
         GameSnapshot current = getSnapshot(gameId);
         assertCurrentRevision(current, expectedRevision);
-        if (!"in_progress".equals(current.status())) {
+        if (!GAME_IN_PROGRESS.equals(current.status())) {
             List<String> activeGames = jdbc.queryForList(
                     "SELECT game_id FROM games WHERE status = 'in_progress'", String.class);
             if (!activeGames.isEmpty()) {
@@ -217,10 +234,52 @@ public class GameService {
                 """, dart.observationId().toString());
         jdbc.update("""
                 UPDATE observations
-                SET state = 'undone', revision = revision + 1, reviewed_at = ?
+                SET state = ?, revision = revision + 1, reviewed_at = ?
                 WHERE observation_id = ?
-                """, now().toString(), dart.observationId().toString());
+                """, STATE_UNDONE, now().toString(), dart.observationId().toString());
+        Integer observationRevision = jdbc.queryForObject(
+                "SELECT revision FROM observations WHERE observation_id = ?",
+                Integer.class, dart.observationId().toString());
+        events.publishEvent(LiveChange.game(
+                GAME_UPDATED, gameId, dart.observationId(),
+                restored.revision(), restored.status()));
+        events.publishEvent(LiveChange.observation(
+                OBSERVATION_UPDATED, dart.observationId(), gameId,
+                observationRevision, STATE_UNDONE));
         return new UndoResult(restored.toApi(), dart.observationId());
+    }
+
+    public DartHistory history(UUID gameId, int limit) {
+        if (limit < 1 || limit > 100) {
+            throw invalid("limit must be between 1 and 100");
+        }
+        // Fails with 404 for an unknown game; an existing game without darts yields an empty list.
+        getSnapshot(gameId);
+        List<DartRecord> darts = jdbc.query("""
+                SELECT d.sequence, d.observation_id, d.before_state_json, d.active,
+                       d.created_at, o.source, o.reviewed_point_json, o.scoring_json
+                FROM game_darts d
+                JOIN observations o ON o.observation_id = d.observation_id
+                WHERE d.game_id = ?
+                ORDER BY d.sequence DESC LIMIT ?
+                """,
+                (result, row) -> {
+                    GamePlayerSnapshot thrower = fromJson(
+                            result.getString("before_state_json"), GameSnapshot.class)
+                            .currentPlayer();
+                    return new DartRecord(
+                            result.getInt("sequence"),
+                            UUID.fromString(result.getString("observation_id")),
+                            thrower.playerId(),
+                            thrower.name(),
+                            result.getString("source"),
+                            result.getInt("active") == 1,
+                            fromJson(result.getString("reviewed_point_json"), PointMm.class),
+                            fromJson(result.getString("scoring_json"), ScoringResult.class),
+                            OffsetDateTime.parse(result.getString("created_at")));
+                },
+                gameId.toString(), limit);
+        return new DartHistory(darts);
     }
 
     private void persistDart(
@@ -258,7 +317,8 @@ public class GameService {
     }
 
     private static boolean isDoubleOrInnerBull(ScoringResult result) {
-        return "double".equals(result.segment()) || "inner_bull".equals(result.segment());
+        return SEGMENT_DOUBLE.equals(result.segment())
+                || SEGMENT_INNER_BULL.equals(result.segment());
     }
 
     private static boolean isBust(

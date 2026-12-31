@@ -1,15 +1,29 @@
-from datetime import datetime, timezone
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 import json
+import logging
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
 
 
+logger = logging.getLogger(__name__)
+
 _OBSERVATION_PATH = "/api/v1/vision/observations"
 _RETRYABLE_HTTP_STATUSES = {408, 425, 429}
+_MAX_RETRY_DELAY_SECONDS = 30.0
+
+
+def retry_delay_seconds(attempts: int) -> float:
+    """Wait before the next delivery attempt after `attempts` failed attempts."""
+    if attempts <= 0:
+        return 0.0
+    return min(_MAX_RETRY_DELAY_SECONDS, 2.0 * 2 ** (attempts - 1))
 
 
 class BackendDeliveryError(RuntimeError):
@@ -227,7 +241,9 @@ class ObservationOutbox:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._client = BackendObservationClient(backend_url, timeout_seconds)
         self._sender = sender or self._client.post
-        with sqlite3.connect(self.path, timeout=5) as connection:
+        self._delivery_lock = threading.Lock()
+        with self._connect() as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS observation_outbox (
@@ -243,6 +259,17 @@ class ObservationOutbox:
                 """
             )
 
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        # sqlite3's own context manager only commits; close explicitly so the
+        # database file is never held open (Windows cannot delete open files).
+        connection = sqlite3.connect(self.path, timeout=5)
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
     def enqueue(self, payload: dict[str, object]) -> dict[str, object]:
         serialized = json.dumps(
             payload,
@@ -254,7 +281,7 @@ class ObservationOutbox:
         if not isinstance(event_id, str):
             raise ValueError("Observation payload must contain an eventId")
 
-        with sqlite3.connect(self.path, timeout=5) as connection:
+        with self._connect() as connection:
             existing = connection.execute(
                 """
                 SELECT payload_json, state, attempts, last_error, receipt_json,
@@ -289,7 +316,13 @@ class ObservationOutbox:
         }
 
     def deliver(self, event_id: str) -> dict[str, object]:
-        with sqlite3.connect(self.path, timeout=5) as connection:
+        # Serialized so the background dispatcher and a manual retry cannot
+        # attempt the same event concurrently and double-count attempts.
+        with self._delivery_lock:
+            return self._deliver(event_id)
+
+    def _deliver(self, event_id: str) -> dict[str, object]:
+        with self._connect() as connection:
             row = connection.execute(
                 """
                 SELECT payload_json, state, attempts, last_error, receipt_json,
@@ -332,7 +365,7 @@ class ObservationOutbox:
         return self.get(event_id)
 
     def pending(self) -> list[dict[str, object]]:
-        with sqlite3.connect(self.path, timeout=5) as connection:
+        with self._connect() as connection:
             rows = connection.execute(
                 """
                 SELECT event_id, payload_json, state, attempts, last_error,
@@ -347,8 +380,44 @@ class ObservationOutbox:
             for row in rows
         ]
 
+    def due_event_ids(self, now: datetime | None = None) -> list[str]:
+        """Events waiting for delivery whose retry backoff has elapsed."""
+        current = now or datetime.now(timezone.utc)
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT event_id, attempts, last_attempt_at
+                FROM observation_outbox
+                WHERE state = 'pending_delivery'
+                ORDER BY created_at, event_id
+                """
+            ).fetchall()
+        due = []
+        for event_id, attempts, last_attempt_at in rows:
+            if last_attempt_at is None:
+                due.append(event_id)
+                continue
+            last_attempt = datetime.fromisoformat(last_attempt_at.replace("Z", "+00:00"))
+            if current >= last_attempt + timedelta(seconds=retry_delay_seconds(attempts)):
+                due.append(event_id)
+        return due
+
+    def counts(self) -> dict[str, int]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT state, COUNT(*) FROM observation_outbox
+                WHERE state != 'delivered' GROUP BY state
+                """
+            ).fetchall()
+        counts = dict(rows)
+        return {
+            "pending": int(counts.get("pending_delivery", 0)),
+            "failed": int(counts.get("failed", 0)),
+        }
+
     def get(self, event_id: str) -> dict[str, object]:
-        with sqlite3.connect(self.path, timeout=5) as connection:
+        with self._connect() as connection:
             row = connection.execute(
                 """
                 SELECT payload_json, state, attempts, last_error, receipt_json,
@@ -372,7 +441,7 @@ class ObservationOutbox:
         receipt: dict[str, object] | None,
         last_attempt_at: str,
     ) -> None:
-        with sqlite3.connect(self.path, timeout=5) as connection:
+        with self._connect() as connection:
             connection.execute(
                 """
                 UPDATE observation_outbox
@@ -402,6 +471,68 @@ def _outbox_record(event_id: str, row: tuple[object, ...]) -> dict[str, object]:
         "createdAt": created_at,
         "lastAttemptAt": last_attempt_at,
     }
+
+
+class OutboxDispatcher:
+    """Background worker that keeps delivering queued observations."""
+
+    def __init__(self, outbox: ObservationOutbox, interval_seconds: float = 1.0) -> None:
+        self._outbox = outbox
+        self._interval = interval_seconds
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(
+            target=self._run,
+            name="observation-outbox-dispatcher",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        self._thread = None
+
+    def wake(self) -> None:
+        """Attempt deliveries now instead of waiting for the next interval."""
+        self._wake.set()
+
+    def run_once(self, now: datetime | None = None) -> int:
+        delivered = 0
+        for event_id in self._outbox.due_event_ids(now):
+            if self._stop.is_set():
+                break
+            try:
+                record = self._outbox.deliver(event_id)
+            except Exception:
+                logger.exception("Unexpected error delivering observation %s", event_id)
+                continue
+            if record["state"] == "delivered":
+                delivered += 1
+            else:
+                logger.warning(
+                    "Observation %s not delivered (attempt %s, %s): %s",
+                    event_id,
+                    record["attempts"],
+                    record["state"],
+                    record["lastError"],
+                )
+        return delivered
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self._wake.wait(self._interval)
+            self._wake.clear()
+            if self._stop.is_set():
+                break
+            self.run_once()
 
 
 def _http_error_message(status_code: int, body: bytes) -> str:

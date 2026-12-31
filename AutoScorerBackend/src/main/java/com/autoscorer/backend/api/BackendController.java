@@ -84,4 +84,19 @@ public class BackendController {
             @Valid @RequestBody UndoCommand command) {
         return games.undo(gameId, command.expectedGameRevision());
     }
+
+    @PostMapping("/games/{gameId}/darts")
+    public ResponseEntity<ScoredObservation> recordManualDart(
+            @PathVariable UUID gameId,
+            @Valid @RequestBody ManualDartCommand command) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(observations.recordManualDart(gameId, command));
+    }
+
+    @GetMapping("/games/{gameId}/darts")
+    public DartHistory dartHistory(
+            @PathVariable UUID gameId,
+            @RequestParam(defaultValue = "30") int limit) {
+        return games.history(gameId, limit);
+    }
 }

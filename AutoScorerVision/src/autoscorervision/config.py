@@ -49,6 +49,14 @@ class Settings:
     backend_url: str = "http://127.0.0.1:8080"
     observation_outbox_path: Path = _default_observation_outbox_path()
     backend_timeout_seconds: float = 3.0
+    camera_lock_controls: bool = False
+    camera_fourcc: str | None = None
+    camera_fps: float | None = None
+    camera_exposure: float | None = None
+    auto_detect: bool = True
+    auto_settle_seconds: float = 1.0
+    auto_arm_seconds: float = 2.0
+    auto_min_cameras: int = 2
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -109,6 +117,18 @@ class Settings:
                 "AUTOSCORER_BACKEND_TIMEOUT_SECONDS must be a positive finite number"
             )
 
+        camera_fourcc = os.getenv("AUTOSCORER_CAMERA_FOURCC") or None
+        if camera_fourcc is not None and len(camera_fourcc) != 4:
+            raise ValueError("AUTOSCORER_CAMERA_FOURCC must be exactly four characters")
+        camera_fps = _optional_float("AUTOSCORER_CAMERA_FPS")
+        if camera_fps is not None and camera_fps <= 0:
+            raise ValueError("AUTOSCORER_CAMERA_FPS must be positive")
+        auto_settle_seconds = _bounded_float("AUTOSCORER_AUTO_SETTLE_SECONDS", 1.0, 0.2, 10.0)
+        auto_arm_seconds = _bounded_float("AUTOSCORER_AUTO_ARM_SECONDS", 2.0, 0.5, 30.0)
+        auto_min_cameras = int(os.getenv("AUTOSCORER_AUTO_MIN_CAMERAS", "2"))
+        if auto_min_cameras < 1:
+            raise ValueError("AUTOSCORER_AUTO_MIN_CAMERAS must be at least 1")
+
         return cls(
             camera_indices=indices,
             host=os.getenv("AUTOSCORER_HOST", "127.0.0.1"),
@@ -119,4 +139,43 @@ class Settings:
             backend_url=backend_url,
             observation_outbox_path=observation_outbox_path,
             backend_timeout_seconds=backend_timeout_seconds,
+            camera_lock_controls=_env_flag("AUTOSCORER_CAMERA_LOCK", False),
+            camera_fourcc=camera_fourcc,
+            camera_fps=camera_fps,
+            camera_exposure=_optional_float("AUTOSCORER_CAMERA_EXPOSURE"),
+            auto_detect=_env_flag("AUTOSCORER_AUTO_DETECT", True),
+            auto_settle_seconds=auto_settle_seconds,
+            auto_arm_seconds=auto_arm_seconds,
+            auto_min_cameras=auto_min_cameras,
         )
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    normalized = value.strip().lower()
+    if normalized in ("1", "true", "yes", "on"):
+        return True
+    if normalized in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{name} must be 1/0, true/false, yes/no or on/off")
+
+
+def _optional_float(name: str) -> float | None:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return None
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError(f"{name} must be a finite number")
+    return parsed
+
+
+def _bounded_float(name: str, default: float, low: float, high: float) -> float:
+    parsed = _optional_float(name)
+    if parsed is None:
+        return default
+    if not low <= parsed <= high:
+        raise ValueError(f"{name} must be between {low} and {high}")
+    return parsed

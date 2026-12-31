@@ -1,8 +1,11 @@
 package com.autoscorer.backend.service;
 
 import com.autoscorer.backend.api.ApiModels.*;
+import com.autoscorer.backend.events.LiveChange;
+import com.autoscorer.backend.events.LiveEventType;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -19,24 +22,34 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import static com.autoscorer.backend.events.LiveEventType.OBSERVATION_CREATED;
+import static com.autoscorer.backend.events.LiveEventType.OBSERVATION_UPDATED;
+import static com.autoscorer.backend.service.ContractValues.*;
+
 @Service
 public class ObservationService {
-    private static final Set<String> CAMERA_STATUSES = Set.of(
-            "candidate", "candidate_uncalibrated", "no_candidate", "missing_baseline",
-            "camera_unavailable", "model_error", "projection_error");
-    private static final Set<String> ESTIMATE_STATUSES = Set.of(
-            "agreement", "outlier_review", "single_view", "disagreement", "no_candidates");
-    private static final Set<String> REVIEWABLE_STATES =
-            Set.of("pending_review", "pending_without_active_game");
+    private static final String OBSERVATION_COLUMNS = """
+            observation_id, event_id, game_id, state, revision,
+            vision_json, reviewed_point_json, scoring_json, received_at,
+            reviewed_at, rejection_reason, source, review_reason""";
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final GameService games;
+    private final DartboardScorer scorer;
+    private final ApplicationEventPublisher events;
 
-    public ObservationService(JdbcTemplate jdbc, ObjectMapper objectMapper, GameService games) {
+    public ObservationService(
+            JdbcTemplate jdbc,
+            ObjectMapper objectMapper,
+            GameService games,
+            DartboardScorer scorer,
+            ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.games = games;
+        this.scorer = scorer;
+        this.events = events;
     }
 
     @Transactional
@@ -67,7 +80,7 @@ public class ObservationService {
 
         UUID observationId = UUID.randomUUID();
         UUID gameId = activeGameIdOrNull();
-        String state = gameId == null ? "pending_without_active_game" : "pending_review";
+        String state = gameId == null ? STATE_PENDING_WITHOUT_ACTIVE_GAME : STATE_PENDING_REVIEW;
         OffsetDateTime receivedAt = now();
         jdbc.update("""
                 INSERT INTO observations(
@@ -83,6 +96,8 @@ public class ObservationService {
                 state,
                 payloadJson,
                 receivedAt.toInstant().toEpochMilli());
+        events.publishEvent(LiveChange.observation(
+                OBSERVATION_CREATED, observationId, gameId, 1, state));
         return new ObservationReceipt(observationId, observation.eventId(), state, false, gameId);
     }
 
@@ -91,14 +106,10 @@ public class ObservationService {
             throw invalid("limit must be between 1 and 100");
         }
         Cursor decoded = cursor == null || cursor.isBlank() ? null : decodeCursor(cursor);
-        StringBuilder sql = new StringBuilder("""
-                SELECT observation_id, event_id, game_id, state, revision,
-                       vision_json, reviewed_point_json, scoring_json, received_at,
-                       reviewed_at, rejection_reason
-                FROM observations
-                WHERE state IN ('pending_review', 'pending_without_active_game')
-                """);
-        List<Object> parameters = new ArrayList<>();
+        StringBuilder sql = new StringBuilder(
+                "SELECT " + OBSERVATION_COLUMNS + " FROM observations WHERE state IN (?, ?)");
+        List<Object> parameters = new ArrayList<>(
+                List.of(STATE_PENDING_REVIEW, STATE_PENDING_WITHOUT_ACTIVE_GAME));
         if (gameId != null) {
             sql.append(" AND game_id = ?");
             parameters.add(gameId.toString());
@@ -129,14 +140,15 @@ public class ObservationService {
     public synchronized ScoredObservation confirm(UUID observationId, ReviewCommand command) {
         StoredObservation stored = find(observationId);
         assertReviewable(stored, command.expectedObservationRevision());
-        PointMm estimate = stored.record().visionObservation().estimate().boardPointMm();
+        VisionObservation vision = stored.record().visionObservation();
+        PointMm estimate = vision == null ? null : vision.estimate().boardPointMm();
         if (estimate == null) {
             throw invalid("This observation has no fused board coordinate; correct it or reject it");
         }
         UUID gameId = validateGameAssignment(stored, command.gameId());
         ScoringResult scored = games.scoreDart(
                 gameId, command.expectedGameRevision(), observationId, estimate);
-        return completeReview(stored, gameId, estimate, scored, "confirmed");
+        return completeReview(stored, gameId, estimate, scored, STATE_CONFIRMED, null);
     }
 
     @Transactional
@@ -148,7 +160,8 @@ public class ObservationService {
                 gameId, command.expectedGameRevision(), observationId,
                 command.correctedBoardPointMm());
         return completeReview(
-                stored, gameId, command.correctedBoardPointMm(), scored, "corrected");
+                stored, gameId, command.correctedBoardPointMm(), scored, STATE_CORRECTED,
+                command.reason().trim());
     }
 
     @Transactional
@@ -158,16 +171,49 @@ public class ObservationService {
         OffsetDateTime reviewedAt = now();
         int updated = jdbc.update("""
                 UPDATE observations
-                SET state = 'rejected', revision = revision + 1,
+                SET state = ?, revision = revision + 1,
                     reviewed_at = ?, rejection_reason = ?
                 WHERE observation_id = ? AND revision = ?
                 """,
-                reviewedAt.toString(), command.reason().trim(),
+                STATE_REJECTED, reviewedAt.toString(), command.reason().trim(),
                 observationId.toString(), command.expectedObservationRevision());
         if (updated != 1) {
             throw conflict("Observation changed; refresh and retry");
         }
-        return find(observationId).record();
+        ObservationRecord rejected = find(observationId).record();
+        publish(OBSERVATION_UPDATED, rejected);
+        return rejected;
+    }
+
+    /**
+     * Scores a dart that a person entered directly, for example after a missed detection,
+     * a bounce-out, or a camera outage. The entry is stored as an already reviewed
+     * observation without a vision payload and never appears in the review queue.
+     */
+    @Transactional
+    public synchronized ScoredObservation recordManualDart(
+            UUID gameId,
+            ManualDartCommand command) {
+        UUID observationId = UUID.randomUUID();
+        PointMm point = command.boardPointMm();
+        ScoringResult scored = games.scoreDart(
+                gameId, command.expectedGameRevision(), observationId, point);
+        OffsetDateTime enteredAt = now();
+        // vision_json is NOT NULL, so a manual entry stores the JSON literal null.
+        jdbc.update("""
+                INSERT INTO observations(
+                    observation_id, event_id, game_id, ingestion_game_id, ingestion_state,
+                    state, revision, vision_json, reviewed_point_json, scoring_json,
+                    received_at, reviewed_at, source, review_reason
+                ) VALUES (?, ?, ?, ?, ?, ?, 2, 'null', ?, ?, ?, ?, ?, ?)
+                """,
+                observationId.toString(), UUID.randomUUID().toString(),
+                gameId.toString(), gameId.toString(), STATE_MANUAL_ENTRY, STATE_MANUAL_ENTRY,
+                toJson(point), toJson(scored), enteredAt.toInstant().toEpochMilli(),
+                enteredAt.toString(), SOURCE_MANUAL, command.reason().trim());
+        ObservationRecord entry = find(observationId).record();
+        publish(OBSERVATION_CREATED, entry);
+        return new ScoredObservation(entry, scored, games.get(gameId));
     }
 
     private ScoredObservation completeReview(
@@ -175,24 +221,30 @@ public class ObservationService {
             UUID gameId,
             PointMm point,
             ScoringResult scored,
-            String state) {
+            String state,
+            String reviewReason) {
         OffsetDateTime reviewedAt = now();
         int updated = jdbc.update("""
                 UPDATE observations
                 SET game_id = ?, state = ?, revision = revision + 1,
-                    reviewed_point_json = ?, scoring_json = ?, reviewed_at = ?
+                    reviewed_point_json = ?, scoring_json = ?, reviewed_at = ?,
+                    review_reason = ?
                 WHERE observation_id = ? AND revision = ?
                 """,
                 gameId.toString(), state, toJson(point), toJson(scored),
-                reviewedAt.toString(), stored.record().observationId().toString(),
-                stored.record().revision());
+                reviewedAt.toString(), reviewReason,
+                stored.record().observationId().toString(), stored.record().revision());
         if (updated != 1) {
             throw conflict("Observation changed; refresh and retry");
         }
-        return new ScoredObservation(
-                find(stored.record().observationId()).record(),
-                scored,
-                games.get(gameId));
+        ObservationRecord reviewed = find(stored.record().observationId()).record();
+        publish(OBSERVATION_UPDATED, reviewed);
+        return new ScoredObservation(reviewed, scored, games.get(gameId));
+    }
+
+    private void publish(LiveEventType type, ObservationRecord record) {
+        events.publishEvent(LiveChange.observation(
+                type, record.observationId(), record.gameId(), record.revision(), record.state()));
     }
 
     private UUID validateGameAssignment(StoredObservation observation, UUID requestedGameId) {
@@ -213,12 +265,9 @@ public class ObservationService {
     }
 
     private StoredObservation find(UUID observationId) {
-        List<StoredObservation> records = jdbc.query("""
-                SELECT observation_id, event_id, game_id, state, revision,
-                       vision_json, reviewed_point_json, scoring_json, received_at,
-                       reviewed_at, rejection_reason
-                FROM observations WHERE observation_id = ?
-                """, this::mapObservation, observationId.toString());
+        List<StoredObservation> records = jdbc.query(
+                "SELECT " + OBSERVATION_COLUMNS + " FROM observations WHERE observation_id = ?",
+                this::mapObservation, observationId.toString());
         if (records.isEmpty()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "observation_not_found",
                     "Observation was not found");
@@ -235,6 +284,9 @@ public class ObservationService {
         String reviewedPointJson = result.getString("reviewed_point_json");
         String scoringJson = result.getString("scoring_json");
         String reviewedAtText = result.getString("reviewed_at");
+        // Manual entries have no vision payload; their vision_json holds the JSON literal null.
+        VisionObservation vision = fromJson(result.getString("vision_json"), VisionObservation.class);
+        PointMm proposedPoint = vision == null ? null : vision.estimate().boardPointMm();
         ObservationRecord record = new ObservationRecord(
                 observationId,
                 eventId,
@@ -244,10 +296,13 @@ public class ObservationService {
                         Instant.ofEpochMilli(result.getLong("received_at")), ZoneOffset.UTC),
                 reviewedAtText == null ? null : OffsetDateTime.parse(reviewedAtText),
                 result.getInt("revision"),
-                fromJson(result.getString("vision_json"), VisionObservation.class),
+                vision,
                 reviewedPointJson == null ? null : fromJson(reviewedPointJson, PointMm.class),
                 scoringJson == null ? null : fromJson(scoringJson, ScoringResult.class),
-                result.getString("rejection_reason"));
+                result.getString("rejection_reason"),
+                result.getString("source"),
+                result.getString("review_reason"),
+                proposedPoint == null ? null : scorer.preview(proposedPoint));
         return new StoredObservation(record);
     }
 

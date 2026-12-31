@@ -1,12 +1,14 @@
 openapi: 3.1.0
 info:
   title: AutoScorer Backend API
-  version: 1.0.0
+  version: 1.2.0
   summary: Local scoring, game-state, and vision-observation API
   description: |
     REST contract for the local Java backend. The backend is authoritative for
     scoring and game state. Vision observations are unconfirmed evidence and
-    must remain reviewable until a user confirms or corrects them.
+    must remain reviewable until a user confirms or corrects them. A score
+    changes only after an explicit human action: confirm, correct, or manual
+    dart entry.
 
     Board coordinates are millimeters with the bull center at (0, 0), +X to
     the right, and +Y up when facing the board. SVM ranking margins are not
@@ -24,8 +26,31 @@ info:
     becomes `rankingMargin`. It generates and persists one `eventId` for a
     detected throw so retries reuse the same ID.
 
-    This document describes REST only. Live WebSocket updates are deferred to
-    a separate transport contract.
+    Version 1.1 is additive and keeps `VisionObservation.schemaVersion` at
+    '1.0', because the payload the vision process sends did not change. It
+    adds manual dart entry (`POST /api/v1/games/{gameId}/darts`), the dart
+    history (`GET /api/v1/games/{gameId}/darts`), the observation fields
+    `source`, `reviewReason`, and `proposedSegment` (with a nullable
+    `visionObservation` and the `manual_entry` state for manual entries), and
+    the standard error responses described below.
+
+    Version 1.2 is additive. It adds the live change-notification stream
+    (`GET /api/v1/events`, Server-Sent Events) and its error code
+    `too_many_subscribers`; no existing operation or schema changed.
+
+    Every error is `application/problem+json` (`Problem`). Besides the
+    domain errors documented per operation, any request can fail with:
+    404 `not_found` for an unknown path, 405 `method_not_allowed` with an
+    `Allow` header, 406 `not_acceptable`, 415 `unsupported_media_type`,
+    400 `malformed_request` (unreadable body or unknown property),
+    400 `invalid_parameter` (path or query value with the wrong format),
+    400 `bad_request` (other malformed requests, such as a missing required
+    query parameter), 422 `validation_error` (a body field violates the
+    schema), and 500 `internal_error`.
+
+    Live updates are Server-Sent Events change notifications from
+    `GET /api/v1/events`. They never carry state: the REST operations remain
+    the source of truth and clients re-fetch when a notification arrives.
 servers:
   - url: http://127.0.0.1:8080
     description: Local Java backend
@@ -34,6 +59,8 @@ tags:
     description: Ingestion and human review of vision-derived dart observations
   - name: Games
     description: X01 game commands and current state
+  - name: Live updates
+    description: Server-Sent Events notifications that tell clients when to re-fetch
 paths:
   /api/v1/vision/observations:
     post:
@@ -108,12 +135,18 @@ paths:
                 $ref: '#/components/schemas/ObservationReceipt'
         '400':
           $ref: '#/components/responses/Problem'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
         '409':
           description: Event ID was already used with a different payload
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/Problem'
         '503':
@@ -153,6 +186,16 @@ paths:
                 $ref: '#/components/schemas/PendingObservations'
         '400':
           $ref: '#/components/responses/Problem'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '422':
+          description: '`limit` is outside 1-100 or `cursor` is malformed'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 
   /api/v1/observations/{observationId}:
     get:
@@ -168,8 +211,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ObservationRecord'
-        '404':
+        '400':
           $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
 
   /api/v1/observations/{observationId}/confirm:
     post:
@@ -198,14 +247,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ScoredObservation'
-        '404':
+        '400':
           $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
         '409':
           description: Invalid observation state, stale revision, or no active game
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/Problem'
 
@@ -218,7 +275,8 @@ paths:
         The corrected coordinate becomes the reviewed coordinate. The backend
         computes the segment and game result from that coordinate; clients
         cannot submit a replacement score directly. `gameId` follows the same
-        assignment rules as the confirm command.
+        assignment rules as the confirm command. The `reason` is stored and
+        returned as `reviewReason`.
       parameters:
         - $ref: '#/components/parameters/ObservationId'
       requestBody:
@@ -234,10 +292,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ScoredObservation'
-        '404':
+        '400':
           $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
         '409':
           $ref: '#/components/responses/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/Problem'
 
@@ -261,9 +327,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ObservationRecord'
-        '404':
+        '400':
           $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
         '409':
+          $ref: '#/components/responses/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
           $ref: '#/components/responses/Problem'
 
   /api/v1/games:
@@ -285,12 +361,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GameState'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
         '409':
           description: A game is already active
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/Problem'
 
@@ -312,6 +396,10 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
 
   /api/v1/games/{gameId}:
     get:
@@ -327,14 +415,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GameState'
-        '404':
+        '400':
           $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
 
   /api/v1/games/{gameId}/undo:
     post:
       tags: [Games]
       operationId: undoLastDart
-      summary: Undo the most recently confirmed dart
+      summary: Undo the most recently scored dart
+      description: |
+        Works the same for darts confirmed or corrected from vision observations
+        and for manually entered darts. The undone observation's `state`
+        becomes `undone`.
       parameters:
         - $ref: '#/components/parameters/GameId'
       requestBody:
@@ -350,10 +448,227 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UndoResult'
-        '404':
+        '400':
           $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
         '409':
           description: Stale revision or no dart can be undone
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/games/{gameId}/darts:
+    get:
+      tags: [Games]
+      operationId: listGameDarts
+      summary: List the darts scored in a game, newest first
+      description: |
+        Returns every dart that was scored by a confirmation, a correction, or
+        a manual entry, newest first. Undone darts stay in the list with
+        `active: false`. The thrower is the player whose turn it was when the
+        dart was scored.
+      parameters:
+        - $ref: '#/components/parameters/GameId'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+      responses:
+        '200':
+          description: Darts of the game, newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DartHistory'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '422':
+          description: '`limit` is outside 1-100'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      tags: [Games]
+      operationId: recordManualDart
+      summary: Score a dart that a person entered by hand
+      description: |
+        For a dart the vision process missed, a bounce-out the cameras did not
+        see, or a camera outage. This is an explicit human action: the backend
+        scores `boardPointMm` immediately with the same game rules as a
+        confirmed observation, and returns the new game state.
+
+        The entry is stored as an already reviewed observation with
+        `source: manual`, `state: manual_entry`, no `visionObservation`, and
+        the `reason` as `reviewReason`. It never appears in the pending review
+        queue, and undo treats it like any other dart.
+
+        `expectedGameRevision` must match the current game revision (409
+        otherwise), and the game must be in progress.
+      parameters:
+        - $ref: '#/components/parameters/GameId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualDartCommand'
+            examples:
+              treble20:
+                summary: First dart of a new game, entered by hand
+                value:
+                  expectedGameRevision: 1
+                  boardPointMm: {x: 0.0, y: 103.0}
+                  reason: Camera 2 was blocked; the dart is in the treble 20
+      responses:
+        '201':
+          description: Dart scored; the observation is returned with the scoring result and the updated game
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoredObservation'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '409':
+          description: Stale game revision or the game is not in progress
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/events:
+    get:
+      tags: [Live updates]
+      operationId: streamEvents
+      summary: Stream change notifications (Server-Sent Events)
+      description: |
+        A long-lived `text/event-stream` response that tells a client when a
+        game or an observation changed, so it does not have to poll. The stream
+        carries notifications only. REST stays the source of truth: when one
+        arrives, fetch what you need (for example `GET /api/v1/games/active`
+        or `GET /api/v1/observations/pending`) and compare `revision` to
+        ignore data you already have. Notifications are sent only after the
+        change is committed, so a client that re-fetches on receipt reads the
+        new state, and a command that fails or is rolled back sends nothing.
+
+        Frames, in this order:
+
+        1. `ready`, sent as soon as the stream is registered: `retry: 3000`
+           (the reconnect delay in milliseconds), `event: ready`, and `data`
+           with a `StreamReady` object. Fetch the current state when it
+           arrives. Changes committed before the stream was registered are
+           not sent.
+        2. One event per change: `event` is `LiveEvent.type`, `id` is
+           `LiveEvent.sequence`, and `data` is one line of `LiveEvent` JSON.
+        3. A comment line `: keep-alive` every `heartbeatSeconds` seconds
+           (default 15). Clients ignore it; the backend uses it to discover
+           connections that were closed without notice.
+
+        | Operation | Events |
+        | --- | --- |
+        | `POST /api/v1/games` | `game.created` |
+        | `POST /api/v1/vision/observations` | `observation.created`, only for a newly stored observation (an exact duplicate answered with 200 and a 409 send nothing) |
+        | `POST /api/v1/observations/{observationId}/confirm`, `/correct` | `game.updated` and `observation.updated` |
+        | `POST /api/v1/observations/{observationId}/reject` | `observation.updated` |
+        | `POST /api/v1/games/{gameId}/darts` | `game.updated` and `observation.created` (state `manual_entry`) |
+        | `POST /api/v1/games/{gameId}/undo` | `game.updated` and `observation.updated` (state `undone`) |
+
+        A command that changes both a game and an observation sends both
+        events, one after the other; their relative order is not significant.
+
+        Nothing is replayed. The backend ignores `Last-Event-ID`, so events
+        sent while a client was disconnected are lost, and `sequence` restarts
+        at 1 whenever the backend restarts. A client must therefore re-fetch
+        its state after every (re)connect, which the `ready` event signals,
+        and may use a `sequence` that is not larger than the previous one as a
+        sign of a restart. The backend allows a limited number of concurrent
+        streams (`autoscorer.events.max-subscribers`, default 32); one more
+        is refused with 503.
+
+        The example shows the bytes the backend writes. A space after the colon
+        of a field is optional in Server-Sent Events, and clients treat both
+        forms alike.
+      responses:
+        '200':
+          description: |
+            The event stream. It stays open until the client disconnects or
+            the backend stops.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  Server-Sent Events as described above. The `data` of the
+                  `ready` event is a `StreamReady`; the `data` of every other
+                  event is a `LiveEvent`.
+              example: |
+                retry:3000
+                event:ready
+                data:{"type":"ready","serverTime":"2026-12-31T16:27:13.083Z","heartbeatSeconds":15}
+
+                event:game.created
+                id:1
+                data:{"type":"game.created","sequence":1,"occurredAt":"2026-12-31T16:27:20.512Z","gameId":"6f1c3a0e-5b8e-4a54-9d63-0c2f2d8a7b11","observationId":null,"revision":1,"state":"in_progress"}
+
+                event:observation.created
+                id:2
+                data:{"type":"observation.created","sequence":2,"occurredAt":"2026-12-31T16:27:41.907Z","gameId":"6f1c3a0e-5b8e-4a54-9d63-0c2f2d8a7b11","observationId":"b7d1c6f2-3e0a-4d8f-8c47-5a9e1f2b6d03","revision":1,"state":"pending_review"}
+
+                :keep-alive
+
+                event:game.updated
+                id:3
+                data:{"type":"game.updated","sequence":3,"occurredAt":"2026-12-31T16:27:52.340Z","gameId":"6f1c3a0e-5b8e-4a54-9d63-0c2f2d8a7b11","observationId":"b7d1c6f2-3e0a-4d8f-8c47-5a9e1f2b6d03","revision":2,"state":"in_progress"}
+
+                event:observation.updated
+                id:4
+                data:{"type":"observation.updated","sequence":4,"occurredAt":"2026-12-31T16:27:52.341Z","gameId":"6f1c3a0e-5b8e-4a54-9d63-0c2f2d8a7b11","observationId":"b7d1c6f2-3e0a-4d8f-8c47-5a9e1f2b6d03","revision":2,"state":"confirmed"}
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '406':
+          description: |
+            The `Accept` header excludes `text/event-stream` (`errorCode`
+            `not_acceptable`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: |
+            The maximum number of concurrent streams is open (`errorCode`
+            `too_many_subscribers`). Close an unused stream and retry. A
+            browser's `EventSource` does not reconnect after a non-200
+            response, so the client has to create it again.
           content:
             application/problem+json:
               schema:
@@ -378,6 +693,44 @@ components:
   responses:
     Problem:
       description: Request could not be completed
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: |
+        The path or the referenced resource does not exist. An unknown path
+        returns `errorCode` `not_found`; operations that take an ID return a
+        resource-specific code such as `game_not_found`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    MethodNotAllowed:
+      description: |
+        The path does not support this HTTP method (`errorCode`
+        `method_not_allowed`). `Allow` lists the supported methods.
+      headers:
+        Allow:
+          description: Comma-separated HTTP methods the path supports
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotAcceptable:
+      description: |
+        The `Accept` header excludes `application/json` (`errorCode`
+        `not_acceptable`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnsupportedMediaType:
+      description: |
+        The request body is not `application/json` (`errorCode`
+        `unsupported_media_type`).
       content:
         application/problem+json:
           schema:
@@ -574,6 +927,9 @@ components:
         - visionObservation
         - reviewedBoardPointMm
         - scoringResult
+        - source
+        - reviewReason
+        - proposedSegment
       properties:
         observationId:
           type: string
@@ -590,6 +946,11 @@ components:
             - corrected
             - rejected
             - undone
+            - manual_entry
+          description: |
+            `manual_entry` is an already reviewed, scored manual dart
+            (`source: manual`). It never appears in the pending queue; undo
+            turns it into `undone` like any other scored dart.
         gameId:
           type: [string, 'null']
           format: uuid
@@ -603,7 +964,10 @@ components:
           type: integer
           minimum: 1
         visionObservation:
-          $ref: '#/components/schemas/VisionObservation'
+          description: The unconfirmed vision payload; null for manual entries
+          oneOf:
+            - $ref: '#/components/schemas/VisionObservation'
+            - type: 'null'
         reviewedBoardPointMm:
           oneOf:
             - $ref: '#/components/schemas/PointMm'
@@ -614,6 +978,57 @@ components:
             - type: 'null'
         rejectionReason:
           type: [string, 'null']
+        source:
+          type: string
+          enum: [vision, manual]
+          description: '`vision` was reported by the vision process; `manual` was entered by a person'
+        reviewReason:
+          type: [string, 'null']
+          description: |
+            Reason given when a reviewer corrected the observation or entered
+            the dart manually; null otherwise. A rejection uses `rejectionReason`.
+        proposedSegment:
+          description: |
+            Segment of the vision estimate's `boardPointMm`, computed when the
+            record is read. It is geometry only: no game rules apply, it is not
+            a score, and it is never stored. It keeps describing the vision
+            proposal after a reviewer scores a different coordinate; compare it
+            with `scoringResult`. Null when the estimate has no coordinate and
+            for manual entries.
+          oneOf:
+            - $ref: '#/components/schemas/SegmentPreview'
+            - type: 'null'
+    SegmentPreview:
+      type: object
+      additionalProperties: false
+      required: [segment, segmentNumber, multiplier, points, boundaryDistanceMm]
+      properties:
+        segment:
+          type: string
+          enum: [single, double, triple, outer_bull, inner_bull, miss]
+        segmentNumber:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 20
+          description: Null for bull and miss segments
+        multiplier:
+          type: integer
+          minimum: 0
+          maximum: 3
+        points:
+          type: integer
+          minimum: 0
+          maximum: 60
+          description: Nominal points of the segment, before bust and checkout rules
+        boundaryDistanceMm:
+          type: number
+          minimum: 0
+          description: |
+            Distance in millimeters, rounded to 0.1, from the coordinate to the
+            nearest scoring boundary: a ring radius (6.35, 15.9, 99, 107, 162,
+            or 170 mm) or, between 15.9 and 170 mm from the bull, a sector wire.
+            Beyond 170 mm it is the distance to the 170 mm radius. A small value
+            means a nearby segment could be the correct one.
     ReviewCommand:
       type: object
       additionalProperties: false
@@ -830,9 +1245,167 @@ components:
         undoneObservationId:
           type: string
           format: uuid
+    ManualDartCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedGameRevision, boardPointMm, reason]
+      properties:
+        expectedGameRevision:
+          type: integer
+          minimum: 1
+          description: Game revision last read by the client
+        boardPointMm:
+          $ref: '#/components/schemas/PointMm'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: '\S'
+          description: |
+            Why the dart is entered by hand, for example a missed detection, a
+            bounce-out, or a camera outage. It must contain a non-whitespace
+            character and is stored as `reviewReason`.
+    DartRecord:
+      type: object
+      additionalProperties: false
+      required:
+        - sequence
+        - observationId
+        - playerId
+        - playerName
+        - source
+        - active
+        - boardPointMm
+        - scoringResult
+        - recordedAt
+      properties:
+        sequence:
+          type: integer
+          minimum: 1
+          description: |
+            Increases in the order darts were scored. It is shared by all games
+            in the backend database, so use it for ordering, not as a per-game
+            dart counter.
+        observationId:
+          type: string
+          format: uuid
+        playerId:
+          type: string
+          format: uuid
+          description: The player whose turn it was when the dart was scored
+        playerName:
+          type: string
+        source:
+          type: string
+          enum: [vision, manual]
+        active:
+          type: boolean
+          description: False when the dart was undone
+        boardPointMm:
+          $ref: '#/components/schemas/PointMm'
+        scoringResult:
+          $ref: '#/components/schemas/ScoringResult'
+        recordedAt:
+          type: string
+          format: date-time
+    DartHistory:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: Newest first
+          items:
+            $ref: '#/components/schemas/DartRecord'
+    LiveEvent:
+      type: object
+      additionalProperties: false
+      description: |
+        The `data` of a change notification on `GET /api/v1/events`. It says
+        that something changed, not what the new state is: fetch that over
+        REST. Every property is always present; a property that does not apply
+        is `null`. `revision` and `state` describe the entity the type names
+        (the game for `game.*`, the observation for `observation.*`); the
+        other ID is context.
+      required: [type, sequence, occurredAt, gameId, observationId, revision, state]
+      properties:
+        type:
+          type: string
+          enum: [game.created, game.updated, observation.created, observation.updated]
+          description: The same value as the SSE `event` name
+        sequence:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            Increases with every notification the backend sends, starting at 1
+            after each backend start. It is also the SSE `id`. There is no
+            replay by `Last-Event-ID`.
+        occurredAt:
+          type: string
+          format: date-time
+          description: When the change was committed, in UTC
+        gameId:
+          type: [string, 'null']
+          format: uuid
+          description: |
+            The game the event concerns. For observation events, the game the
+            observation is assigned to; null while it has none.
+        observationId:
+          type: [string, 'null']
+          format: uuid
+          description: |
+            The observation the event concerns. For game events, the
+            observation of the dart that changed the game; null for
+            `game.created`.
+        revision:
+          type: [integer, 'null']
+          minimum: 1
+          description: The new revision of the game or of the observation
+        state:
+          type: [string, 'null']
+          enum:
+            - in_progress
+            - completed
+            - pending_review
+            - pending_without_active_game
+            - confirmed
+            - corrected
+            - rejected
+            - undone
+            - manual_entry
+            - null
+          description: |
+            The game `status` after the change for `game.*` events, the
+            observation `state` after the change for `observation.*` events.
+    StreamReady:
+      type: object
+      additionalProperties: false
+      description: The `data` of the `ready` event, the first frame of every stream
+      required: [type, serverTime, heartbeatSeconds]
+      properties:
+        type:
+          const: ready
+        serverTime:
+          type: string
+          format: date-time
+          description: The backend's clock when the stream was registered, in UTC
+        heartbeatSeconds:
+          type: integer
+          minimum: 1
+          description: 'Seconds between `: keep-alive` comments'
     Problem:
       type: object
-      description: RFC 9457-style error details
+      description: |
+        RFC 9457-style error details. `errorCode` is a stable machine-readable
+        code, for example `not_found`, `method_not_allowed`, `not_acceptable`,
+        `unsupported_media_type`, `bad_request`, `malformed_request`,
+        `invalid_parameter`, `validation_error`, `internal_error`,
+        `too_many_subscribers`, or a domain code such as `game_not_found`,
+        `game_conflict`, `observation_conflict`, or `invalid_coordinate`.
+        Clients should tolerate codes they do not know.
+      required: [type, title, status, detail, instance, errorCode]
       properties:
         type:
           type: string

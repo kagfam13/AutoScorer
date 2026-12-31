@@ -21,24 +21,36 @@
         <p class="eyebrow">STEEL TIP · LOCAL GAME</p>
         <h1>Match night<span class="accent-period">.</span></h1>
       </div>
-      <p class="refresh-state" aria-live="polite">
-        <span class="status-dot" [class.online]="visionOnline" aria-hidden="true"></span>
-        {{ visionOnline ? cameras.length + ' cameras reporting' : 'Vision service unavailable' }}
-        <span class="refresh-divider">·</span>
-        Auto-refreshes every 4 seconds
-      </p>
+      <div class="refresh-state">
+        <p class="vision-summary" aria-live="polite">
+          <span class="status-dot" [class.online]="visionOnline" aria-hidden="true"></span>
+          {{ visionOnline ? cameras.length + ' cameras reporting' : 'Vision service unavailable' }}
+        </p>
+        <span class="refresh-divider" aria-hidden="true">·</span>
+        @let live = liveStatus;
+        <span class="chip live-chip" [ngClass]="'chip-' + live.tone" [attr.title]="live.detail"
+          role="status" aria-live="polite">
+          <span class="status-dot" [class.online]="live.tone === 'ok'" aria-hidden="true"></span>
+          <span class="live-label">{{ live.label }}</span>
+          <span class="sr-only">{{ live.detail }}</span>
+        </span>
+      </div>
     </section>
 
-    <div *ngIf="backendError" class="alert error-alert" role="alert">
-      <strong>Backend unavailable</strong>
-      <span>{{ backendError }}</span>
-      <button class="text-button" type="button" (click)="refresh()">Retry</button>
-    </div>
-    <div *ngIf="message" class="alert" [class.error-alert]="messageIsError"
-         [class.success-alert]="!messageIsError" role="status" aria-live="polite">
-      <span>{{ message }}</span>
-      <button class="alert-dismiss" type="button" aria-label="Dismiss notification" (click)="message = ''">×</button>
-    </div>
+    @if (backendError) {
+      <div class="alert error-alert" role="alert">
+        <strong>Backend unavailable</strong>
+        <span>{{ backendError }}</span>
+        <button class="text-button" type="button" (click)="refresh()">Retry</button>
+      </div>
+    }
+    @if (message) {
+      <div class="alert" [class.error-alert]="messageIsError"
+        [class.success-alert]="!messageIsError" role="status" aria-live="polite">
+        <span>{{ message }}</span>
+        <button class="alert-dismiss" type="button" aria-label="Dismiss notification" (click)="message = ''">×</button>
+      </div>
+    }
 
     <div class="dashboard-grid">
       <section class="game-column" aria-label="Game">
@@ -48,79 +60,94 @@
               <p class="eyebrow">X01 GAME</p>
               <h2>{{ game ? (game.startingScore + ' · ' + (game.doubleOut ? 'Double out' : 'Straight out')) : 'Set up a game' }}</h2>
             </div>
-            <span *ngIf="game?.status === 'in_progress'" class="live-badge">
-              <span class="status-dot online" aria-hidden="true"></span> IN PLAY
-            </span>
-            <span *ngIf="game?.status === 'completed'" class="finished-badge">GAME COMPLETE</span>
+            @if (game?.status === 'in_progress') {
+              <span class="live-badge">
+                <span class="status-dot online" aria-hidden="true"></span> IN PLAY
+              </span>
+            }
+            @if (game?.status === 'completed') {
+              <span class="finished-badge">GAME COMPLETE</span>
+            }
           </div>
 
-          <ng-container *ngIf="game as currentGame; else gameSetup">
-            <div *ngIf="currentGame.status === 'in_progress' && currentPlayer as activePlayer"
-                 class="active-player">
-              <div>
-                <p class="eyebrow">THROWING NOW</p>
-                <h3>{{ activePlayer.name }}</h3>
-              </div>
-              <div class="score-hero">
-                <span class="score-caption">REMAINING</span>
-                <span class="score-number">{{ activePlayer.remainingScore }}</span>
-              </div>
-              <div class="turn-darts" aria-label="Darts thrown this turn">
-                <span class="score-caption">DARTS</span>
-                <div class="dart-indicators">
-                  <span *ngFor="let dart of [0, 1, 2]; let index = index"
+          @if (game; as currentGame) {
+            @if (currentGame.status === 'in_progress' && currentPlayer; as activePlayer) {
+              <div
+                class="active-player">
+                <div>
+                  <p class="eyebrow">THROWING NOW</p>
+                  <h3>{{ activePlayer.name }}</h3>
+                </div>
+                <div class="score-hero">
+                  <span class="score-caption">REMAINING</span>
+                  <span class="score-number">{{ activePlayer.remainingScore }}</span>
+                </div>
+                <div class="turn-darts" aria-label="Darts thrown this turn">
+                  <span class="score-caption">DARTS</span>
+                  <div class="dart-indicators">
+                    @for (dart of [0, 1, 2]; track dart; let index = $index) {
+                      <span
                         class="dart-indicator" [class.thrown]="index < currentGame.dartsInCurrentTurn"
-                        [attr.aria-label]="index < currentGame.dartsInCurrentTurn ? 'Thrown' : 'Remaining'"></span>
+                      [attr.aria-label]="index < currentGame.dartsInCurrentTurn ? 'Thrown' : 'Remaining'"></span>
+                    }
+                  </div>
                 </div>
               </div>
-            </div>
-
-            <div *ngIf="currentGame.status === 'completed'" class="winner-banner">
-              <span class="winner-icon" aria-hidden="true">✓</span>
-              <div>
-                <p class="eyebrow">WINNER</p>
-                <h3>{{ winnerName || 'Game complete' }}</h3>
+            }
+            @if (currentGame.status === 'completed') {
+              <div class="winner-banner">
+                <span class="winner-icon" aria-hidden="true">✓</span>
+                <div>
+                  <p class="eyebrow">WINNER</p>
+                  <h3>{{ winnerName || 'Game complete' }}</h3>
+                </div>
               </div>
-            </div>
-
+            }
             <div class="player-list">
-              <div *ngFor="let player of currentGame.players"
-                   class="player-row" [class.active-row]="player.playerId === currentGame.currentPlayerId">
-                <span class="player-order">{{ player.order + 1 | number:'2.0-0' }}</span>
-                <span class="player-name">
-                  {{ player.name }}
-                  <span *ngIf="player.playerId === currentGame.currentPlayerId && currentGame.status === 'in_progress'"
-                        class="you-tag">UP</span>
-                  <span *ngIf="player.playerId === currentGame.winnerPlayerId" class="you-tag winner-tag">WINNER</span>
-                </span>
-                <strong class="player-score">{{ player.remainingScore }}</strong>
-              </div>
+              @for (player of currentGame.players; track player) {
+                <div
+                  class="player-row" [class.active-row]="player.playerId === currentGame.currentPlayerId">
+                  <span class="player-order">{{ player.order + 1 | number:'2.0-0' }}</span>
+                  <span class="player-name">
+                    {{ player.name }}
+                    @if (player.playerId === currentGame.currentPlayerId && currentGame.status === 'in_progress') {
+                      <span
+                      class="you-tag">UP</span>
+                    }
+                    @if (player.playerId === currentGame.winnerPlayerId) {
+                      <span class="you-tag winner-tag">WINNER</span>
+                    }
+                  </span>
+                  <strong class="player-score">{{ player.remainingScore }}</strong>
+                </div>
+              }
             </div>
-
             <div class="game-actions">
               <button class="button button-muted" type="button" (click)="undoLastDart()"
-                      [disabled]="currentGame.revision <= 1 || actionBusy || !backendOnline">
+                [disabled]="currentGame.revision <= 1 || actionBusy || !backendOnline">
                 <span aria-hidden="true">↶</span>
                 {{ actionBusy === 'undo' ? 'Undoing…' : 'Undo last dart' }}
               </button>
-              <button *ngIf="currentGame.status === 'completed' && !setupNextGame"
-                      class="text-button" type="button" (click)="prepareNextGame()">
-                Start another game →
-              </button>
+              @if (currentGame.status === 'completed' && !setupNextGame) {
+                <button
+                  class="text-button" type="button" (click)="prepareNextGame()">
+                  Start another game →
+                </button>
+              }
               <span class="game-revision">Game revision {{ currentGame.revision }}</span>
             </div>
-            <ng-container *ngIf="currentGame.status === 'completed' && setupNextGame">
+            @if (currentGame.status === 'completed' && setupNextGame) {
               <ng-container *ngTemplateOutlet="gameSetup"></ng-container>
-            </ng-container>
-          </ng-container>
-
-          <ng-template #gameSetup>
+            }
+          } @else {
             <form class="game-form" (ngSubmit)="startGame()">
               <div class="setup-options">
                 <div class="score-select-field">
                   <label class="field-label" for="starting-score">Starting score</label>
                   <select id="starting-score" name="startingScore" [(ngModel)]="startingScore">
-                    <option *ngFor="let score of startingScores" [ngValue]="score">{{ score }}</option>
+                    @for (score of startingScores; track score) {
+                      <option [ngValue]="score">{{ score }}</option>
+                    }
                   </select>
                 </div>
                 <label class="check-option">
@@ -132,7 +159,6 @@
                   <span>Double in</span>
                 </label>
               </div>
-
               <div class="form-divider"></div>
               <div class="players-heading">
                 <div>
@@ -140,221 +166,355 @@
                   <h3>Who's throwing?</h3>
                 </div>
                 <button class="text-button" type="button" (click)="addPlayer()"
-                        [disabled]="playerNames.length >= 8">+ Add player</button>
+                [disabled]="playerNames.length >= 8">+ Add player</button>
               </div>
               <div class="player-inputs">
-                <div *ngFor="let name of playerNames; let index = index" class="player-input-row">
-                  <span class="player-order">{{ index + 1 | number:'2.0-0' }}</span>
-                  <input type="text" [name]="'player-' + index" [(ngModel)]="playerNames[index]"
-                         [ngModelOptions]="{ standalone: true }" maxlength="80"
-                         [attr.aria-label]="'Player ' + (index + 1) + ' name'">
-                  <button *ngIf="playerNames.length > 1" class="remove-player" type="button"
+                @for (name of playerNames; track name; let index = $index) {
+                  <div class="player-input-row">
+                    <span class="player-order">{{ index + 1 | number:'2.0-0' }}</span>
+                    <input type="text" [name]="'player-' + index" [(ngModel)]="playerNames[index]"
+                      [ngModelOptions]="{ standalone: true }" maxlength="80"
+                      [attr.aria-label]="'Player ' + (index + 1) + ' name'">
+                      @if (playerNames.length > 1) {
+                        <button class="remove-player" type="button"
                           [attr.aria-label]="'Remove player ' + (index + 1)"
+                        (click)="removePlayer(index)">×</button>
+                      }
+                    </div>
+                  }
+                </div>
+                <button class="button button-primary start-button" type="submit"
+                  [disabled]="!backendOnline || actionBusy">
+                  {{ actionBusy === 'start' ? 'Starting…' : 'Start game' }}
+                  <span aria-hidden="true">→</span>
+                </button>
+              </form>
+            }
+
+            <ng-template #gameSetup>
+              <form class="game-form" (ngSubmit)="startGame()">
+                <div class="setup-options">
+                  <div class="score-select-field">
+                    <label class="field-label" for="starting-score">Starting score</label>
+                    <select id="starting-score" name="startingScore" [(ngModel)]="startingScore">
+                      @for (score of startingScores; track score) {
+                        <option [ngValue]="score">{{ score }}</option>
+                      }
+                    </select>
+                  </div>
+                  <label class="check-option">
+                    <input type="checkbox" name="doubleOut" [(ngModel)]="doubleOut">
+                    <span>Double out</span>
+                  </label>
+                  <label class="check-option">
+                    <input type="checkbox" name="doubleIn" [(ngModel)]="doubleIn">
+                    <span>Double in</span>
+                  </label>
+                </div>
+
+                <div class="form-divider"></div>
+                <div class="players-heading">
+                  <div>
+                    <p class="eyebrow">PLAYERS</p>
+                    <h3>Who's throwing?</h3>
+                  </div>
+                  <button class="text-button" type="button" (click)="addPlayer()"
+                  [disabled]="playerNames.length >= 8">+ Add player</button>
+                </div>
+                <div class="player-inputs">
+                  @for (name of playerNames; track name; let index = $index) {
+                    <div class="player-input-row">
+                      <span class="player-order">{{ index + 1 | number:'2.0-0' }}</span>
+                      <input type="text" [name]="'player-' + index" [(ngModel)]="playerNames[index]"
+                        [ngModelOptions]="{ standalone: true }" maxlength="80"
+                        [attr.aria-label]="'Player ' + (index + 1) + ' name'">
+                        @if (playerNames.length > 1) {
+                          <button class="remove-player" type="button"
+                            [attr.aria-label]="'Remove player ' + (index + 1)"
                           (click)="removePlayer(index)">×</button>
+                        }
+                      </div>
+                    }
+                  </div>
+                  <button class="button button-primary start-button" type="submit"
+                    [disabled]="!backendOnline || actionBusy">
+                    {{ actionBusy === 'start' ? 'Starting…' : 'Start game' }}
+                    <span aria-hidden="true">→</span>
+                  </button>
+                </form>
+              </ng-template>
+            </article>
+
+            <app-vision-status [status]="autopilot" [busy]="autopilotBusy"
+              (pause)="runAutopilot('pause')" (resume)="runAutopilot('resume')"
+            (rearm)="runAutopilot('rearm')" (confirmViews)="confirmCameraViews()"></app-vision-status>
+
+            <app-recent-darts [game]="game"></app-recent-darts>
+
+            <article class="panel cameras-panel">
+              <div class="panel-heading compact-heading">
+                <div>
+                  <p class="eyebrow">VISION SYSTEM</p>
+                  <h2>Camera status</h2>
                 </div>
-              </div>
-              <button class="button button-primary start-button" type="submit"
-                      [disabled]="!backendOnline || actionBusy">
-                {{ actionBusy === 'start' ? 'Starting…' : 'Start game' }}
-                <span aria-hidden="true">→</span>
-              </button>
-            </form>
-          </ng-template>
-        </article>
-
-        <article class="panel recent-panel">
-          <div class="panel-heading compact-heading">
-            <div>
-              <p class="eyebrow">CONFIRMED IN THIS SESSION</p>
-              <h2>Recent darts</h2>
-            </div>
-            <span class="session-only">Session only</span>
-          </div>
-          <div *ngIf="recentDarts.length; else noRecentDarts" class="recent-list">
-            <div *ngFor="let dart of recentDarts" class="recent-row">
-              <span class="recent-score">{{ dart.scoringResult.points }}</span>
-              <div class="recent-detail">
-                <strong>{{ segmentLabel(dart) }}</strong>
-                <span>{{ dart.observation.reviewedAt | date:'shortTime' }} · Confirmed by review</span>
-              </div>
-              <span class="recent-outcome">{{ dart.scoringResult.turnOutcome | uppercase }}</span>
-            </div>
-          </div>
-          <ng-template #noRecentDarts>
-            <div class="empty-inline">Confirmed darts from this browser session will appear here.</div>
-          </ng-template>
-          <p class="panel-footnote">Full game history is not yet available from the backend API.</p>
-        </article>
-
-        <article class="panel cameras-panel">
-          <div class="panel-heading compact-heading">
-            <div>
-              <p class="eyebrow">VISION SYSTEM</p>
-              <h2>Camera status</h2>
-            </div>
-            <span class="connection-pill small-pill" [class.online]="visionOnline">
-              <span class="status-dot" aria-hidden="true"></span>
-              {{ visionOnline ? 'Online' : 'Offline' }}
-            </span>
-          </div>
-          <div *ngIf="cameras.length; else noCameras" class="camera-list">
-            <div *ngFor="let camera of cameras" class="camera-row">
-              <span class="camera-icon" aria-hidden="true">◉</span>
-              <div class="camera-details">
-                <strong>Camera {{ camera.camera_id }}</strong>
-                <span *ngIf="camera.connected">
-                  {{ camera.width }} × {{ camera.height }}
-                  <ng-container *ngIf="camera.last_frame_time">
-                    · frame {{ camera.last_frame_time * 1000 | date:'shortTime' }}
-                  </ng-container>
-                </span>
-                <span *ngIf="!camera.connected" class="camera-error">{{ camera.error || 'Not connected' }}</span>
-              </div>
-              <span class="status-dot" [class.online]="camera.connected" aria-label="Camera connection status"></span>
-            </div>
-          </div>
-          <ng-template #noCameras>
-            <div class="empty-inline">
-              {{ visionOnline ? 'No cameras are configured.' : 'Start the Python vision service to see camera status.' }}
-            </div>
-          </ng-template>
-          <div class="vision-footer">
-            <span>
-              Tip model:
-              <strong [class.model-ready]="tipModel?.ready">
-                {{ tipModel ? (tipModel.ready ? 'Ready' : 'Not trained') : 'Unavailable' }}
-              </strong>
-            </span>
-            <a href="/docs" target="_blank" rel="noopener">Vision API <span aria-hidden="true">↗</span></a>
-          </div>
-        </article>
-      </section>
-
-      <section class="review-column" aria-label="Observation review">
-        <article class="panel review-panel">
-          <div class="panel-heading review-heading">
-            <div>
-              <p class="eyebrow">MANUAL SCORE REVIEW</p>
-              <h2>Incoming darts <span class="count-badge">{{ observations.length }}</span></h2>
-            </div>
-            <button class="icon-button" type="button" aria-label="Refresh observations"
-                    (click)="refresh()" [disabled]="refreshing">
-              <span [class.spinning]="refreshing" aria-hidden="true">↻</span>
-            </button>
-          </div>
-
-          <div *ngIf="pendingWithoutCoordinate > 0" class="review-warning">
-            {{ pendingWithoutCoordinate }} observation{{ pendingWithoutCoordinate === 1 ? '' : 's' }} need a coordinate; confirmation is disabled for these.
-          </div>
-
-          <div *ngIf="observations.length; else emptyQueue" class="observation-list">
-            <button *ngFor="let observation of observations"
-                    class="observation-item" type="button"
-                    [class.selected]="observation.observationId === selectedObservation?.observationId"
-                    (click)="selectObservation(observation)">
-              <span class="observation-state" [class.coordinate-missing]="!observation.visionObservation.estimate.boardPointMm">
-                <span class="status-dot online" aria-hidden="true"></span>
-              </span>
-              <span class="observation-copy">
-                <strong>{{ formatPoint(observation.visionObservation.estimate.boardPointMm) }}</strong>
-                <span>{{ observation.receivedAt | date:'short' }} · {{ observation.visionObservation.estimate.cameraIds.length }} camera{{ observation.visionObservation.estimate.cameraIds.length === 1 ? '' : 's' }}</span>
-              </span>
-              <span class="observation-confidence"
-                    [class.confidence-low]="observation.visionObservation.estimate.status !== 'fused'">
-                {{ observation.visionObservation.estimate.status }}
-              </span>
-            </button>
-            <button *ngIf="nextCursor" class="load-more" type="button" (click)="loadMore()"
-                    [disabled]="actionBusy">
-              {{ actionBusy === 'more' ? 'Loading…' : 'Load older observations' }}
-            </button>
-          </div>
-          <ng-template #emptyQueue>
-            <div class="queue-empty">
-              <span class="empty-target" aria-hidden="true">◎</span>
-              <strong>Nothing to review</strong>
-              <span>Reviewed vision observations will show here.</span>
-            </div>
-          </ng-template>
-
-          <div *ngIf="selectedObservation as selected" class="selected-review">
-            <div class="form-divider"></div>
-            <div class="selected-title">
-              <div>
-                <p class="eyebrow">SELECTED OBSERVATION</p>
-                <h3>Review dart</h3>
-              </div>
-              <span class="revision-tag">rev {{ selected.revision }}</span>
-            </div>
-            <div class="estimate-summary">
-              <span>Model estimate</span>
-              <strong>{{ formatPoint(selected.visionObservation.estimate.boardPointMm) }}</strong>
-              <span>Captured {{ selected.visionObservation.capturedAt | date:'medium' }}</span>
-            </div>
-            <div *ngIf="selected.visionObservation.cameraEvidence.length" class="evidence-list">
-              <div *ngFor="let evidence of selected.visionObservation.cameraEvidence" class="evidence-row">
-                <span>Cam {{ evidence.cameraId }}</span>
-                <span>{{ evidence.status }}</span>
-                <span>{{ formatPoint(evidence.boardPointMm) }}</span>
-                <span *ngIf="evidence.rankingMargin !== null">
-                  margin {{ evidence.rankingMargin | number:'1.0-2' }}
+                <span class="connection-pill small-pill" [class.online]="visionOnline">
+                  <span class="status-dot" aria-hidden="true"></span>
+                  {{ visionOnline ? 'Online' : 'Offline' }}
                 </span>
               </div>
-            </div>
-
-            <div *ngIf="!reviewGameId" class="review-notice">
-              Start an X01 game before scoring this observation. Rejecting it will not change a game score.
-            </div>
-            <div *ngIf="reviewGameLoading" class="review-notice">Loading linked game…</div>
-            <div *ngIf="reviewGameId && reviewGame && reviewGame.status !== 'in_progress'" class="review-notice">
-              This observation is linked to a completed game and cannot be scored into another game.
-            </div>
-
-            <div class="review-actions">
-              <button class="button button-primary" type="button" (click)="confirmObservation()"
-                      [disabled]="!canReviewSelected || !selected.visionObservation.estimate.boardPointMm">
-                {{ actionBusy === 'confirm' ? 'Scoring…' : 'Confirm estimate' }}
-              </button>
-              <div class="correction-fields">
-                <label for="correct-x">Correct coordinate (mm)</label>
-                <div class="coordinate-inputs">
-                  <span>X</span>
-                  <input id="correct-x" name="correctX" type="number" step="0.1"
-                         [(ngModel)]="correctedX" [disabled]="!canReviewSelected"
-                         aria-label="Corrected X coordinate in millimeters">
-                  <span>Y</span>
-                  <input name="correctY" type="number" step="0.1"
-                         [(ngModel)]="correctedY" [disabled]="!canReviewSelected"
-                         aria-label="Corrected Y coordinate in millimeters">
+              @if (cameras.length) {
+                <div class="camera-list">
+                  @for (camera of cameras; track camera.camera_id) {
+                    <div class="camera-row">
+                      <span class="camera-icon" aria-hidden="true">◉</span>
+                      <div class="camera-details">
+                        <strong>Camera {{ camera.camera_id }}</strong>
+                        @if (camera.connected) {
+                          <span>
+                            {{ camera.width }} × {{ camera.height }}
+                            @if (camera.last_frame_time) {
+                              · frame {{ camera.last_frame_time * 1000 | date:'shortTime' }}
+                            }
+                          </span>
+                        }
+                        @if (!camera.connected) {
+                          <span class="camera-error">{{ camera.error || 'Not connected' }}</span>
+                        }
+                      </div>
+                      <span class="status-dot" [class.online]="camera.connected" aria-label="Camera connection status"></span>
+                    </div>
+                  }
                 </div>
-                <input class="reason-input" name="correctionReason" type="text" maxlength="500"
-                       placeholder="Why is the coordinate changing?"
-                       [(ngModel)]="correctionReason" [disabled]="!canReviewSelected">
-                <button class="button button-muted correction-button" type="button"
-                        (click)="correctObservation()" [disabled]="!canReviewSelected">
-                  {{ actionBusy === 'correct' ? 'Scoring…' : 'Correct & score' }}
+              } @else {
+                <div class="empty-inline">
+                  {{ visionOnline ? 'No cameras are configured.' : 'Start the Python vision service to see camera status.' }}
+                </div>
+              }
+              <div class="vision-footer">
+                <span>
+                  Tip model:
+                  <strong [class.model-ready]="tipModel?.ready">
+                    {{ tipModel ? (tipModel.ready ? 'Ready' : 'Not trained') : 'Unavailable' }}
+                  </strong>
+                </span>
+                <a href="/docs" target="_blank" rel="noopener">Vision API <span aria-hidden="true">↗</span></a>
+              </div>
+            </article>
+          </section>
+
+          <section class="review-column" aria-label="Observation review">
+            <article class="panel review-panel">
+              <div class="panel-heading review-heading">
+                <div>
+                  <p class="eyebrow">MANUAL SCORE REVIEW</p>
+                  <h2>Incoming darts <span class="count-badge">{{ observations.length }}</span></h2>
+                </div>
+                <button class="icon-button" type="button" aria-label="Refresh observations"
+                  (click)="refresh()" [disabled]="refreshing">
+                  <span [class.spinning]="refreshing" aria-hidden="true">↻</span>
                 </button>
               </div>
-              <div class="reject-fields">
-                <input class="reason-input" name="rejectionReason" type="text" maxlength="500"
-                       placeholder="Reason for rejecting"
-                       [(ngModel)]="rejectionReason" [disabled]="!!actionBusy">
-                <button class="reject-button" type="button" (click)="rejectObservation()"
-                        [disabled]="!!actionBusy">
-                  {{ actionBusy === 'reject' ? 'Rejecting…' : 'Reject observation' }}
-                </button>
-              </div>
+              <p class="sr-only" aria-live="polite">{{ reviewAnnouncement }}</p>
+
+              @if (pendingWithoutCoordinate > 0) {
+                <div class="review-warning">
+                  {{ pendingWithoutCoordinate }} {{ pendingWithoutCoordinate === 1 ? 'observation needs' : 'observations need' }} a coordinate; confirmation is disabled for these.
+                </div>
+              }
+
+              @if (observations.length) {
+                <div class="observation-list">
+                  @for (observation of observations; track trackByObservation($index, observation)) {
+                    <button
+                      class="observation-item" type="button"
+                      [class.selected]="observation.observationId === selectedObservation?.observationId"
+                      [attr.aria-current]="observation.observationId === selectedObservation?.observationId ? 'true' : null"
+                      [attr.title]="observation.reviewReason"
+                      (mousedown)="$event.preventDefault()"
+                      (click)="selectObservation(observation)">
+                      <span class="observation-state" [class.coordinate-missing]="!pointOf(observation)">
+                        <span class="status-dot online" aria-hidden="true"></span>
+                      </span>
+                      <span class="observation-copy">
+                        <strong>{{ observation.proposedSegment ? proposedText(observation.proposedSegment) : formatPoint(pointOf(observation)) }}</strong>
+                        <span>
+                          @if (pointOf(observation)) {
+                            {{ formatPoint(pointOf(observation)) }} ·
+                          }
+                          {{ observation.receivedAt | date:'short' }} · {{ cameraCount(observation) }} camera{{ cameraCount(observation) === 1 ? '' : 's' }}
+                        </span>
+                      </span>
+                      <span class="observation-tags">
+                        @if (isNearWire(observation.proposedSegment)) {
+                          <span class="chip chip-warn tag">near wire, verify</span>
+                        }
+                        @if (observation.state === 'pending_without_active_game') {
+                          <span class="chip chip-muted tag"
+                          title="Received while no game was in progress">before game</span>
+                        }
+                        <span class="observation-confidence"
+                          [class.confidence-low]="observation.visionObservation?.estimate?.status !== 'agreement'">
+                          {{ humanize(observation.visionObservation?.estimate?.status ?? 'unknown') }}
+                        </span>
+                      </span>
+                    </button>
+                  }
+                  @if (nextCursor) {
+                    <button class="load-more" type="button" (click)="loadMore()"
+                      [disabled]="actionBusy">
+                      {{ actionBusy === 'more' ? 'Loading…' : 'Load more observations' }}
+                    </button>
+                  }
+                </div>
+              } @else {
+                <div class="queue-empty">
+                  <span class="empty-target" aria-hidden="true">◎</span>
+                  <strong>Nothing to review</strong>
+                  <span>Reviewed vision observations will show here.</span>
+                </div>
+              }
+
+              @if (selectedObservation; as selected) {
+                <div class="selected-review">
+                  <div class="form-divider"></div>
+                  <div class="selected-title">
+                    <div>
+                      <p class="eyebrow">SELECTED OBSERVATION</p>
+                      <h3>Review dart</h3>
+                    </div>
+                    <span class="selection-tags">
+                      @if (selectionIsAutomatic) {
+                        <span class="chip chip-muted tag"
+                          title="Nothing was selected, so the oldest dart waiting for this game was opened.">
+                          Oldest pending · auto-selected
+                        </span>
+                      }
+                      <span class="revision-tag">rev {{ selected.revision }}</span>
+                    </span>
+                  </div>
+                  <div class="estimate-summary">
+                    <span class="estimate-label">Model estimate</span>
+                    <strong>{{ formatPoint(pointOf(selected)) }}</strong>
+                    @if (selected.proposedSegment; as proposed) {
+                      <div class="proposed-segment">
+                        <span class="estimate-label">Proposed segment</span>
+                        <strong class="proposed-text">{{ proposedText(proposed) }}</strong>
+                        @if (isNearWire(proposed)) {
+                          <span class="chip chip-warn"
+                            [attr.title]="(proposed.boundaryDistanceMm | number:'1.1-1') + ' mm from the nearest wire'">
+                            near wire, verify
+                          </span>
+                        }
+                      </div>
+                    }
+                    @if (selected.proposedSegment) {
+                      <span class="estimate-note">
+                        Board geometry only. The game rules are applied when you confirm.
+                      </span>
+                    }
+                    @if (selected.reviewReason) {
+                      <span class="estimate-note">Why review: {{ selected.reviewReason }}</span>
+                    }
+                    <span class="estimate-note">
+                      Captured {{ (selected.visionObservation?.capturedAt ?? selected.receivedAt) | date:'medium' }}
+                    </span>
+                  </div>
+                  @if (selected.visionObservation?.cameraEvidence?.length) {
+                    <div class="evidence-list">
+                      @for (evidence of selected.visionObservation?.cameraEvidence; track evidence) {
+                        <div class="evidence-row">
+                          <span>Cam {{ evidence.cameraId }}</span>
+                          <span>{{ humanize(evidence.status) }}</span>
+                          <span>{{ formatPoint(evidence.boardPointMm) }}</span>
+                          @if (evidence.rankingMargin !== null) {
+                            <span>
+                              margin {{ evidence.rankingMargin | number:'1.0-2' }}
+                            </span>
+                          }
+                        </div>
+                      }
+                    </div>
+                  }
+                  @if (!reviewGameId) {
+                    <div class="review-notice">
+                      Start an X01 game before scoring this observation. Rejecting it will not change a game score.
+                    </div>
+                  }
+                  @if (reviewGameLoading) {
+                    <div class="review-notice">Loading linked game…</div>
+                  }
+                  @if (reviewGameId && reviewGame && reviewGame.status !== 'in_progress') {
+                    <div class="review-notice">
+                      This observation is linked to a completed game and cannot be scored into another game.
+                    </div>
+                  }
+                  <div class="review-actions">
+                    <div class="confirm-row">
+                      <button class="button button-primary" type="button" (click)="confirmObservation()"
+                        [disabled]="!canConfirmSelected" aria-keyshortcuts="Enter">
+                        {{ actionBusy === 'confirm' ? 'Scoring…' : 'Confirm estimate' }}
+                      </button>
+                      <p class="shortcut-hint">
+                        With no field focused: <kbd>Enter</kbd> confirms this dart, <kbd>N</kbd> opens the next one.
+                      </p>
+                    </div>
+                    <div class="correction-fields">
+                      <label class="field-label" for="correct-x">Correct coordinate (mm)</label>
+                      <div class="correction-layout">
+                        <app-dartboard-pad class="correction-pad" [marker]="correctionMarker"
+                          [proposed]="pointOf(selected)" [disabled]="!canReviewSelected"
+                        (pointSelected)="onPadPoint($event)"></app-dartboard-pad>
+                        <div class="correction-form">
+                          <div class="coordinate-inputs">
+                            <span>X</span>
+                            <input id="correct-x" name="correctX" type="number" step="0.1"
+                              [(ngModel)]="correctedX" [disabled]="!canReviewSelected"
+                              aria-label="Corrected X coordinate in millimeters">
+                              <span>Y</span>
+                              <input name="correctY" type="number" step="0.1"
+                                [(ngModel)]="correctedY" [disabled]="!canReviewSelected"
+                                aria-label="Corrected Y coordinate in millimeters">
+                              </div>
+                              <input class="reason-input" name="correctionReason" type="text" maxlength="500"
+                                placeholder="Why is the coordinate changing?"
+                                aria-label="Reason for the coordinate correction"
+                                [(ngModel)]="correctionReason" [disabled]="!canReviewSelected">
+                                <button class="button button-muted correction-button" type="button"
+                                  (click)="correctObservation()" [disabled]="!canReviewSelected">
+                                  {{ actionBusy === 'correct' ? 'Scoring…' : 'Correct & score' }}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                          <div class="reject-fields">
+                            <input class="reason-input" name="rejectionReason" type="text" maxlength="500"
+                              placeholder="Reason for rejecting"
+                              aria-label="Reason for rejecting the observation"
+                              [(ngModel)]="rejectionReason" [disabled]="!!actionBusy">
+                              <button class="reject-button" type="button" (click)="rejectObservation()"
+                                [disabled]="!!actionBusy">
+                                {{ actionBusy === 'reject' ? 'Rejecting…' : 'Reject observation' }}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      }
+                    </article>
+
+                    @if (game?.status === 'in_progress') {
+                      <app-manual-dart-panel
+                        [busy]="actionBusy === 'manual'"
+                        [disabled]="!backendOnline || (!!actionBusy && actionBusy !== 'manual')"
+                      (dartSubmitted)="addManualDart($event)"></app-manual-dart-panel>
+                    }
+                    <p class="review-disclaimer">
+                      Camera estimates are not scores. Confirm or correct each dart before it changes the game.
+                    </p>
+                  </section>
+                </div>
+              </main>
+              <footer class="app-footer">
+                <span>AutoScorer</span>
+                <span>Vision is assistive; the backend records only reviewed darts.</span>
+              </footer>
             </div>
-          </div>
-        </article>
-        <p class="review-disclaimer">
-          Camera estimates are not scores. Confirm or correct each dart before it changes the game.
-        </p>
-      </section>
-    </div>
-  </main>
-  <footer class="app-footer">
-    <span>AutoScorer</span>
-    <span>Vision is assistive; the backend records only reviewed darts.</span>
-  </footer>
-</div>

@@ -465,6 +465,16 @@
     imageOverlay.replaceChildren();
   }
 
+  function describeSavedMapping(result) {
+    const fit = typeof result.rmsErrorMm === "number"
+      ? `fit residual ${result.rmsErrorMm.toFixed(1)} mm`
+      : "fit residual n/a with 4 points";
+    const view = result.viewFingerprinted
+      ? "camera view recorded"
+      : "camera view not recorded (use Confirm camera views in the dashboard)";
+    return `Saved mapping: ${result.pointCount} points, ${result.imageWidth} × ${result.imageHeight} px; ${fit}; ${view}.`;
+  }
+
   async function loadCalibrationStatus() {
     if (!cameraSelect.value) return;
     try {
@@ -473,7 +483,7 @@
       calibrated = result.calibrated;
       calibrationMode = !calibrated;
       document.getElementById("calibration-status").textContent = calibrated
-        ? `Saved mapping: ${result.pointCount} points, ${result.imageWidth} × ${result.imageHeight} px.`
+        ? describeSavedMapping(result)
         : "No saved calibration for this camera.";
       updateGuide();
     } catch (error) {
@@ -644,8 +654,7 @@
       if (!response.ok) throw new Error(result.detail || "Calibration failed");
       calibrated = true;
       calibrationMode = false;
-      document.getElementById("calibration-status").textContent =
-        `Saved mapping: ${result.pointCount} points, ${result.imageWidth} × ${result.imageHeight} px.`;
+      document.getElementById("calibration-status").textContent = describeSavedMapping(result);
       renderPoints();
       setMessage("Calibration saved. Click the image to project points onto the board preview.");
     } catch (error) {
@@ -785,7 +794,7 @@
       if (!response.ok) throw new Error(result.detail || "Could not queue the observation");
       backendDeliveryStatus.textContent = result.state === "delivered"
         ? `Observation ${result.eventId} delivered to Java for review.`
-        : `Observation ${result.eventId} is saved locally (${result.state}): ${result.lastError || "delivery will be retried when requested"}`;
+        : `Observation ${result.eventId} is saved locally (${result.state}): ${result.lastError || "delivery is retried automatically"}`;
       latestModelPrediction = null;
       submitObservationButton.disabled = true;
       await refreshBackendOutbox();

@@ -19,7 +19,7 @@ score unless the detection and calibration pipeline supports that conclusion.
                                            scoring, game state,
                                            validation, persistence
                                                       │
-                                          REST + live WebSocket
+                                          REST + live Server-Sent Events
                                                       ▼
                                                Angular frontend
 ```
@@ -51,41 +51,96 @@ microservices, or a message broker without a concrete need.
   silently recording a likely incorrect score.
 - Persist settings, calibration references as appropriate, games, turns, and
   dart results in SQLite for the initial single-PC release.
-- Expose REST APIs for commands and queries and WebSocket updates for live
-  state. Deduplicate observations using their event identifiers.
+- Expose REST APIs for commands and queries and a Server-Sent Events stream of
+  change notifications for live state (the traffic is one-way; commands stay
+  REST). Deduplicate observations using their event identifiers.
 
 ### Angular frontend
 
 - Display the current game, player, turn, scores, recent darts, and history.
 - Provide camera status, calibration/setup, and review/correction workflows.
 - Communicate with the backend, not directly with the database. Use REST for
-  commands/queries and WebSocket for live updates.
+  commands/queries and Server-Sent Events for live updates.
 
 ## Current implementation
 
-`contracts\autoscorer-backend-v1.yaml` defines the local Java REST API
-for vision observations, review/correction, and X01 game commands. The Java
-backend implementation is in `AutoScorerBackend\`; WebSocket transport and
-the Angular application are not implemented.
+`contracts\autoscorer-backend-v1.yaml` (version 1.1.0) defines the local Java
+REST API for vision observations, review/correction, manual dart entry, dart
+history, and X01 game commands. The Java backend implementation is in
+`AutoScorerBackend\`. The Angular dashboard in `AutoScorerFrontend\` (Angular 22,
+`@angular/build` builders, Node 22.22.3 or newer, Karma/Jasmine tests) is
+implemented (game setup and scores, the review queue with proposed segments and
+a click-to-correct dartboard, manual dart entry, recent darts from the backend,
+autopilot status and controls, camera status). The dashboard is updated by
+Server-Sent Events from the Java backend (`GET /api/v1/events`, change
+notifications) and from the vision service (`GET /auto/stream`, status
+snapshots), with a polling fallback while a stream is down.
 
-The Java backend uses Spring Boot, SQLite, and Java 21. It owns scoring and
-game state, including review/correction, X01 turn rules, and undo. Run its
-tests and service from `AutoScorerBackend` with `.\mvnw.cmd test` and
-`.\mvnw.cmd spring-boot:run`.
+The Java backend uses Spring Boot 3.5, SQLite, and Java 21. It owns scoring and
+game state, including review/correction, X01 turn rules, undo, manual dart entry
+(a dart a person enters directly, stored as an already reviewed observation with
+`source: manual`), and a persisted dart history. SQLite runs in WAL mode with the
+settings applied to every connection, write transactions are `BEGIN IMMEDIATE`,
+and the schema is versioned with `PRAGMA user_version` migrations. Errors are
+`application/problem+json` with correct 404/405/406/415 statuses. Each
+observation record carries a computed `proposedSegment` (board geometry only,
+with the distance to the nearest wire) as a review hint. Run its tests and
+service from `AutoScorerBackend` with `.\mvnw.cmd test` and
+`.\mvnw.cmd spring-boot:run`; a contract test keeps the YAML, the Java enums and
+the controller in step.
 
-The initial Python component lives in `AutoScorerVision\`:
+Continuous integration (`.github\workflows\ci.yml`) runs the backend, frontend
+and vision test suites. `scripts\start-autoscorer.ps1` starts the backend, the
+vision service and the dashboard together (hidden processes, logs under
+`%LOCALAPPDATA%\AutoScorer\Launcher\logs`, `-Stop` to stop a running stack); it
+was tested with fake camera indexes, not with the real cameras.
 
-- `src\autoscorervision\camera.py`: per-camera capture workers, status, and
-  reconnect attempts.
+The Python component lives in `AutoScorerVision\`:
+
+- `src\autoscorervision\camera.py`: per-camera capture workers, status,
+  reconnect attempts, a non-copying `read_latest()` with receive time, and
+  opt-in locking of autofocus/auto exposure/auto white balance.
+- `src\autoscorervision\scene.py`: exposure-robust change analysis on small
+  grayscale frames (histogram matching, blob counting) with the thresholds
+  chosen from the recorded fixtures.
+- `src\autoscorervision\camera_identity.py`: view fingerprints that recognize a
+  physical camera after OpenCV re-enumerates device indexes, and an identity
+  tracker that remaps device indexes to calibrations.
+- `src\autoscorervision\prediction.py`: per-camera tip locators (trained HOG/SVM
+  or the untrained shaft-line fallback) and the shared prediction + fusion
+  builder used by the HTTP endpoint and the autopilot. It considers each
+  camera's three best candidates and picks the set the cameras agree on
+  (`fusion.select_consistent_candidates`) before the conservative fusion.
+- `src\autoscorervision\autopilot.py`: the autonomous throw detector (arm,
+  motion/settle, new dart, darts removed, board cleared, ignored cameras). It
+  only queues review-required observations; it never scores.
+- `src\autoscorervision\routes\autopilot.py`: `/auto/*` control endpoints (and
+  `routes\calibration.py` hosts `/calibrations/confirm-views`).
+- `src\autoscorervision\fusion.py`: conservative multi-camera agreement of
+  board-plane estimates.
 - `src\autoscorervision\detector.py`: in-memory reference-frame comparison
   producing changed regions and heuristic narrow-end dart candidates.
 - `src\autoscorervision\calibration.py`: persisted per-camera homographies from
-  image pixels to board-plane millimeters.
-- `src\autoscorervision\app.py`: FastAPI camera, calibration, projection,
-  changed-region, and trained-model endpoints.
+  image pixels to board-plane millimeters (file format v2 adds the view
+  fingerprint and fit residual; v1 files still load).
+- `src\autoscorervision\app.py`: the FastAPI application factory (`create_app`);
+  it only wires the pieces below together.
+- `src\autoscorervision\runtime.py`: builds the long-lived services on
+  `app.state` (outbox and dispatcher, cameras, calibrations, identity tracker,
+  fixture recorder, tip model, autopilot, live hub and status sampler) and stops
+  them on shutdown. Route handlers read everything from `request.app.state`.
+- `src\autoscorervision\routes\`: the HTTP endpoints, one module per area
+  (`cameras`, `calibration`, `fixtures`, `tip_model`, `autopilot`, `stream`,
+  `pages`), registered directly on the app so `app.routes` stays flat;
+  `schemas.py` holds the request models.
+- `src\autoscorervision\live.py` and `server.py`: the Server-Sent Events hub
+  (`GET /auto/stream` pushes `autopilot.status` and `cameras.status` snapshots
+  when they change; latest value per topic, keep-alives) and the uvicorn server
+  that ends open streams when asked to stop.
 - `src\autoscorervision\backend_client.py`: maps a reviewed model prediction to
   the v1 observation contract, persists it in a SQLite outbox, and delivers or
-  retries it over HTTP to the Java backend.
+  retries it over HTTP to the Java backend (a background dispatcher retries with
+  backoff).
 - `src\autoscorervision\fixtures.py`: guided capture sessions that save
   per-camera before/after image pairs, manually labeled impacts, and no-dart
   transitions.
@@ -103,15 +158,18 @@ The initial Python component lives in `AutoScorerVision\`:
   up-to-three-dart fixture recording page.
 - `src\autoscorervision\config.py`: environment-based camera and server
   settings.
-- `tests\test_calibration.py`, `tests\test_config.py`, `tests\test_detector.py`,
-  `tests\test_app.py`, `tests\test_fixtures.py`,
-  `tests\test_fixture_dataset.py`, `tests\test_export_training_data.py`,
-  `tests\test_review_fixture_visibility.py`, `tests\test_tip_model.py`,
-  `tests\test_backend_client.py`, and `tests\test_detector_fixtures.py`:
-  focused tests.
-- `tests\fixtures\dart_in_20\`: real three-camera snapshots and an approximate
-  board-point label for offline shaft-localization regression tests. The
-  fixture uses changed-region boxes, not stored before-throw images.
+- `tests\`: one focused test module per source module (calibration, camera,
+  camera identity, config, detector, scene, autopilot, fusion, fixtures, dataset,
+  export, training, tip model, backend client, app, auto routes) plus
+  `test_detector_fixtures.py` (replays every recorded session) and
+  `test_contract_conformance.py` (validates producer payloads against the
+  OpenAPI schemas).
+- `tests\fixtures\throw-*\`: 23 recorded three-camera sessions (65 darts, 23
+  no-dart transitions, about 140 MB of JPEGs) with board-coordinate labels,
+  tip-visibility annotations and per-camera homographies. They drive the
+  detector, identity, scene and autopilot tests. The camera device indexes
+  differ between the first 11 and the later 12 sessions (`1,2,3` versus
+  `1,0,3`, physical cameras swapped).
 
 Run it on Windows from `AutoScorerVision`:
 
@@ -143,6 +201,15 @@ localhost by default. Supported environment settings are:
 - `AUTOSCORER_BACKEND_TIMEOUT_SECONDS`: HTTP request timeout (default `3.0`).
 - `AUTOSCORER_OUTBOX_PATH`: persistent observation queue database (default
   `%LOCALAPPDATA%\AutoScorer\Vision\observation-outbox.sqlite3`).
+- `AUTOSCORER_AUTO_DETECT`: run the autopilot (default `1`; `0` disables it).
+- `AUTOSCORER_AUTO_SETTLE_SECONDS` (default `1`), `AUTOSCORER_AUTO_ARM_SECONDS`
+  (default `2`), `AUTOSCORER_AUTO_MIN_CAMERAS` (default `2`): autopilot timing and
+  how many usable cameras it needs.
+- `AUTOSCORER_CAMERA_LOCK` (default off), `AUTOSCORER_CAMERA_EXPOSURE`,
+  `AUTOSCORER_CAMERA_FOURCC`, `AUTOSCORER_CAMERA_FPS`: opt-in camera controls;
+  locking turns off autofocus, auto exposure and auto white balance where the
+  driver accepts it. The recorded fixtures show autofocus/exposure hunting
+  changing about 40% of the pixels between no-dart frames.
 
 Current endpoints:
 
@@ -183,10 +250,12 @@ Current endpoints:
 - `GET /backend/outbox` and
   `POST /backend/outbox/{event_id}/retry`: inspect and retry local pending or
   failed deliveries. Retries reuse the persisted payload and event ID.
-- `GET /cameras/{camera_id}/dart-candidates`: find changed contours with a
-  line supported by changed pixels crossing the calibrated board boundary;
-  use the in-board endpoint as a tip estimate, with tapered-contour detection
-  as a fallback. `shapeScore` is a ranking heuristic, not confidence.
+- `GET /auto/status`, `GET /auto/events`, `POST /auto/pause`,
+  `POST /auto/resume`, `POST /auto/rearm`: observe and control the autopilot
+  (`rearm` recaptures the board baseline).
+- `POST /calibrations/confirm-views`: explicit user action that records the
+  current camera views as the fingerprints of calibrations saved before
+  fingerprints existed (they are `unverified` until then).
 - `GET /calibration`: browser-based landmark calibration and projection view.
 - `GET /test-fixtures`: guided recording UI for creating offline detector
   fixtures. Labels are selected on a 2D board diagram; empty-board status is
@@ -214,9 +283,11 @@ against a local HTTP receiver; Java API and scoring flows have integration
 tests. The current camera and calibration API remains a local development
 interface.
 
-Run the vision unit tests from `AutoScorerVision`:
+Run the vision unit tests from `AutoScorerVision` (the first line installs the
+test-only dependencies):
 
 ```powershell
+py -m pip install -r requirements-dev.txt
 py -m unittest discover -s tests -v
 ```
 
@@ -233,13 +304,22 @@ not probabilities; do not use it to automatically record scores. Run
 `py -m autoscorervision.review_fixture_visibility` to label visibility in
 older recorded camera views.
 
-The unit tests and calibration API smoke check have passed. A live service
-reported three connected cameras at indexes 1–3 and 1280×720 during
-development. One recorded throw near the approximate board point (-3.5, 51.8)
-passes the offline candidate-recall test on all three views; this does not
-validate ranking, baseline differencing, broad tip-localization accuracy, or
-automatic scoring. The calibration workflow has not yet been exercised by
-marking real board landmarks.
+Validation status. The vision suite (about 185 tests) passes on Python 3.15 with
+OpenCV 4.10 and 4.14; it replays all 23 recorded sessions. Against those sessions
+the classical shaft-line heuristic finds 62 of 63 on-board darts within 25 mm
+(best candidate of any camera, so this is recall only, not ranking accuracy),
+the scene thresholds see 63 of 63 darts with 0 false alarms on the 23 no-dart
+transitions (3 of which are autofocus/exposure events that are correctly flagged
+as scene changes), and camera identity matching recovers the real index swap.
+Replayed end to end through the autopilot, 64 of 65 darts are queued with 0 false
+alarms, and 48 of the 63 on-board darts get a fused estimate with a median error
+of 8.1 mm (37 within 10 mm, 47 within 25 mm); the cameras disagree or only one sees
+a candidate for most of the rest. That supports proposing a position for review,
+not automatic scoring. The live USB cameras were exercised only in earlier
+development; the autopilot has been tested on recorded frames and a fake camera
+source, not on live hardware. The dataset is small and narrow (65 darts from one
+rig over four days, 3 doubles, 97% of camera views with a visible tip). The
+calibration workflow has not yet been exercised by marking real board landmarks.
 
 ## Implementation guidance
 
@@ -250,6 +330,9 @@ marking real board landmarks.
   coordinates. A pixel position is not a score.
 - Prefer confidence-aware behavior and a manual review path until the vision
   system has been validated against real throws and difficult occlusions.
+  The autopilot automates detection and delivery only; every observation stays
+  `reviewRequired` and a person confirms, corrects or rejects it. Do not add
+  automatic confirmation or scoring without validation evidence.
 - Keep interfaces and persisted formats versionable. Make API errors visible;
   avoid fallback behavior that looks like a successful detection.
 - Preserve existing user changes and follow the conventions of the component
@@ -260,16 +343,22 @@ marking real board landmarks.
 
 ## Suggested next milestones
 
-1. Exercise camera capture with the actual three USB cameras; verify device
-   indexes, stable frame rates, exposure, focus, and lighting.
-2. Validate the planar calibration tool with real camera images; add lens
-   distortion correction if measurements show it is needed.
-3. Validate the narrow-end candidates against manually clicked tips across all
-   three calibrated views; collect real single-dart and grouped-dart examples
-   and improve localization using that ground truth.
-4. Validate multi-camera fusion against real throws, difficult occlusions, and
-   manually verified entry points; keep scores review-only until evidence is
-   broad enough to support stronger conclusions.
-5. Build the Angular game, setup, and observation-review screens on the Java
-   REST API. Define a separate live-update contract if WebSocket delivery is
-   needed.
+1. Run the autopilot on the actual three USB cameras: lock autofocus/exposure
+   (`AUTOSCORER_CAMERA_LOCK=1`), check device indexes and frame rates, confirm the
+   camera views once, and tune the settle/arming times and the scene thresholds in
+   `scene.py` against live footage. Record any sessions where it misbehaves as
+   fixtures.
+2. Validate the planar calibration tool with real camera images; use 8 or more
+   landmarks so the fit residual is meaningful; add lens distortion correction if
+   measurements show it is needed.
+3. Improve localization with ground truth: collect doubles, trebles, ring edges,
+   grouped darts, occlusion and varied lighting; label by segment as well as
+   millimetres; train the HOG/SVM model (or a small learned keypoint model) and
+   compare per-ring/segment results against the shaft-line baseline.
+4. Validate multi-camera fusion against real throws and difficult occlusions; keep
+   scores review-only until evidence is broad enough to support stronger
+   conclusions (the dashboard already shows how close each proposal is to a wire).
+5. Packaging: serve the built Angular bundle from the Java backend (one origin, no
+   dev server or proxy). `scripts\start-autoscorer.ps1` already starts the three
+   processes together; a `jpackage`/PyInstaller bundle is the next step if
+   non-developers will use it.

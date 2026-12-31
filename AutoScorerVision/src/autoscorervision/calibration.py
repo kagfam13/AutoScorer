@@ -1,12 +1,14 @@
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import tempfile
 import threading
 
 import cv2
 import numpy as np
+
+from autoscorervision.camera_identity import decode_fingerprint, encode_fingerprint
 
 
 @dataclass(frozen=True)
@@ -15,6 +17,10 @@ class CameraCalibration:
     image_height: int
     homography: np.ndarray
     point_count: int
+    # Small view fingerprint used to recognize the camera after re-enumeration.
+    fingerprint: np.ndarray | None = None
+    # RMS fit residual in mm; None when 4 points fit exactly and say nothing.
+    rms_error_mm: float | None = None
 
     def project(
         self,
@@ -45,7 +51,8 @@ class CameraCalibration:
 class CalibrationStore:
     """Persists one image-to-board-plane homography per camera."""
 
-    _FORMAT_VERSION = 1
+    _FORMAT_VERSION = 2
+    _SUPPORTED_VERSIONS = (1, 2)
 
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -60,6 +67,25 @@ class CalibrationStore:
         with self._lock:
             return self._calibrations.get(camera_id)
 
+    def fingerprints(self) -> dict[int, np.ndarray | None]:
+        with self._lock:
+            return {
+                camera_id: calibration.fingerprint
+                for camera_id, calibration in self._calibrations.items()
+            }
+
+    def set_fingerprint(self, camera_id: int, fingerprint: np.ndarray) -> None:
+        with self._lock:
+            previous = self._calibrations.get(camera_id)
+            if previous is None:
+                raise ValueError("Camera is not calibrated")
+            self._calibrations[camera_id] = replace(previous, fingerprint=fingerprint)
+            try:
+                self._save()
+            except OSError:
+                self._calibrations[camera_id] = previous
+                raise
+
     def calibrate(
         self,
         camera_id: int,
@@ -67,6 +93,7 @@ class CalibrationStore:
         image_height: int,
         image_points: list[tuple[float, float]],
         board_points: list[tuple[float, float]],
+        fingerprint: np.ndarray | None = None,
     ) -> CameraCalibration:
         if image_width <= 0 or image_height <= 0:
             raise ValueError("Image dimensions must be positive")
@@ -100,11 +127,19 @@ class CalibrationStore:
         if np.linalg.matrix_rank(homography) < 3:
             raise ValueError("Calibration produced a singular transformation")
 
+        rms_error_mm = None
+        if len(image_points) > 4:
+            projected = np.column_stack((source, np.ones(len(source)))) @ homography.T
+            projected = projected[:, :2] / projected[:, 2:3]
+            rms_error_mm = float(np.sqrt(np.mean(np.sum((projected - target) ** 2, axis=1))))
+
         calibration = CameraCalibration(
             image_width=image_width,
             image_height=image_height,
             homography=homography,
             point_count=len(image_points),
+            fingerprint=fingerprint,
+            rms_error_mm=rms_error_mm,
         )
         with self._lock:
             previous = self._calibrations.get(camera_id)
@@ -136,36 +171,42 @@ class CalibrationStore:
             return {}
         try:
             document = json.loads(self._path.read_text(encoding="utf-8"))
-            if document.get("version") != self._FORMAT_VERSION:
+            if document.get("version") not in self._SUPPORTED_VERSIONS:
                 raise ValueError("Unsupported calibration file version")
             calibrations = {}
             for camera_id, values in document["cameras"].items():
                 homography = np.asarray(values["homography"], dtype=np.float64)
                 if homography.shape != (3, 3) or not np.isfinite(homography).all():
                     raise ValueError(f"Invalid homography for camera {camera_id}")
+                fingerprint = values.get("fingerprint")
+                rms_error_mm = values.get("rmsErrorMm")
                 calibrations[int(camera_id)] = CameraCalibration(
                     image_width=int(values["imageWidth"]),
                     image_height=int(values["imageHeight"]),
                     homography=homography,
                     point_count=int(values["pointCount"]),
+                    fingerprint=None if fingerprint is None else decode_fingerprint(fingerprint),
+                    rms_error_mm=None if rms_error_mm is None else float(rms_error_mm),
                 )
             return calibrations
         except (KeyError, TypeError, json.JSONDecodeError) as error:
             raise ValueError(f"Invalid calibration file: {self._path}") from error
 
     def _save(self) -> None:
-        document = {
-            "version": self._FORMAT_VERSION,
-            "cameras": {
-                str(camera_id): {
-                    "imageWidth": calibration.image_width,
-                    "imageHeight": calibration.image_height,
-                    "homography": calibration.homography.tolist(),
-                    "pointCount": calibration.point_count,
-                }
-                for camera_id, calibration in sorted(self._calibrations.items())
-            },
-        }
+        cameras = {}
+        for camera_id, calibration in sorted(self._calibrations.items()):
+            record: dict[str, object] = {
+                "imageWidth": calibration.image_width,
+                "imageHeight": calibration.image_height,
+                "homography": calibration.homography.tolist(),
+                "pointCount": calibration.point_count,
+            }
+            if calibration.fingerprint is not None:
+                record["fingerprint"] = encode_fingerprint(calibration.fingerprint)
+            if calibration.rms_error_mm is not None:
+                record["rmsErrorMm"] = calibration.rms_error_mm
+            cameras[str(camera_id)] = record
+        document = {"version": self._FORMAT_VERSION, "cameras": cameras}
         self._path.parent.mkdir(parents=True, exist_ok=True)
         temporary_path: Path | None = None
         try:

@@ -652,6 +652,10 @@ class FixtureRecorder:
                 raise OSError(f"Could not encode camera {camera_id} fixture snapshot")
             return encoded.tobytes()
 
+    def has_active_sessions(self) -> bool:
+        with self._lock:
+            return bool(self._sessions)
+
     def finish(self, name: str) -> dict[str, object]:
         with self._lock:
             session = self._get_session(name)

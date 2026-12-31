@@ -64,6 +64,54 @@ class SettingsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "positive finite number"):
                 Settings.from_environment()
 
+    def test_autopilot_is_on_by_default_and_camera_controls_are_opt_in(self) -> None:
+        with patch.dict("os.environ", {"LOCALAPPDATA": "C:\\Temp"}, clear=True):
+            settings = Settings.from_environment()
+
+        self.assertTrue(settings.auto_detect)
+        self.assertEqual(settings.auto_min_cameras, 2)
+        self.assertFalse(settings.camera_lock_controls)
+        self.assertIsNone(settings.camera_fourcc)
+
+    def test_autopilot_and_camera_settings_can_be_overridden(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "AUTOSCORER_AUTO_DETECT": "off",
+                "AUTOSCORER_AUTO_SETTLE_SECONDS": "1.5",
+                "AUTOSCORER_AUTO_ARM_SECONDS": "3",
+                "AUTOSCORER_AUTO_MIN_CAMERAS": "3",
+                "AUTOSCORER_CAMERA_LOCK": "yes",
+                "AUTOSCORER_CAMERA_FOURCC": "MJPG",
+                "AUTOSCORER_CAMERA_FPS": "30",
+                "AUTOSCORER_CAMERA_EXPOSURE": "-6",
+            },
+        ):
+            settings = Settings.from_environment()
+
+        self.assertFalse(settings.auto_detect)
+        self.assertEqual(settings.auto_settle_seconds, 1.5)
+        self.assertEqual(settings.auto_arm_seconds, 3.0)
+        self.assertEqual(settings.auto_min_cameras, 3)
+        self.assertTrue(settings.camera_lock_controls)
+        self.assertEqual(settings.camera_fourcc, "MJPG")
+        self.assertEqual(settings.camera_fps, 30.0)
+        self.assertEqual(settings.camera_exposure, -6.0)
+
+    def test_invalid_autopilot_and_camera_settings_are_rejected(self) -> None:
+        for name, value, message in (
+            ("AUTOSCORER_AUTO_DETECT", "maybe", "must be 1/0"),
+            ("AUTOSCORER_AUTO_SETTLE_SECONDS", "0.01", "between"),
+            ("AUTOSCORER_AUTO_ARM_SECONDS", "nan", "finite"),
+            ("AUTOSCORER_AUTO_MIN_CAMERAS", "0", "at least 1"),
+            ("AUTOSCORER_CAMERA_FOURCC", "MJP", "four characters"),
+            ("AUTOSCORER_CAMERA_FPS", "-1", "positive"),
+        ):
+            with self.subTest(name=name):
+                with patch.dict("os.environ", {name: value}):
+                    with self.assertRaisesRegex(ValueError, message):
+                        Settings.from_environment()
+
 
 if __name__ == "__main__":
     unittest.main()

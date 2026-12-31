@@ -5,55 +5,19 @@ import {
   provideHttpClientTesting
 } from '@angular/common/http/testing';
 import { BackendApiService } from './backend-api.service';
-import { GameState, ObservationRecord } from './models';
+import { makeAutopilot, makeGame, makeObservation } from '../testing/fixtures';
 
 describe('BackendApiService', () => {
   let service: BackendApiService;
   let http: HttpTestingController;
 
-  const game: GameState = {
-    gameId: 'game-123',
-    variant: 'x01',
-    startingScore: 501,
-    doubleOut: true,
-    doubleIn: false,
-    status: 'in_progress',
-    revision: 4,
-    players: [],
-    currentPlayerId: null,
-    dartsInCurrentTurn: 1,
-    winnerPlayerId: null
-  };
-  const observation: ObservationRecord = {
+  const game = makeGame({ gameId: 'game-123', revision: 4, dartsInCurrentTurn: 1, players: [] });
+  const observation = makeObservation({
     observationId: 'observation-123',
-    eventId: 'event-123',
-    state: 'pending_review',
     gameId: game.gameId,
-    receivedAt: '2025-01-01T00:00:00Z',
-    reviewedAt: null,
     revision: 2,
-    visionObservation: {
-      schemaVersion: '1.0',
-      eventId: 'event-123',
-      producer: 'test',
-      modelVersion: 'test',
-      capturedAt: '2025-01-01T00:00:00Z',
-      coordinateSystem: 'board-mm',
-      estimate: {
-        status: 'fused',
-        boardPointMm: { x: 1.5, y: 42.7 },
-        cameraIds: [1, 2],
-        outlierCameraIds: [],
-        maxDisagreementMm: 2.1,
-        toleranceMm: 10,
-        reviewRequired: true
-      },
-      cameraEvidence: []
-    },
-    reviewedBoardPointMm: null,
-    scoringResult: null,
-    rejectionReason: null
-  };
+    point: { x: 1.5, y: 42.7 }
+  });
 
   beforeEach(() => {
     TestBed.configureTestingModule({
@@ -98,6 +62,27 @@ describe('BackendApiService', () => {
     request.flush({});
   });
 
+  it('sends a manual dart with the game revision the client last read', () => {
+    service.addManualDart(game, { x: -12.4, y: 160.1 }, 'Manual entry').subscribe();
+
+    const request = http.expectOne('/api/v1/games/game-123/darts');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({
+      expectedGameRevision: 4,
+      boardPointMm: { x: -12.4, y: 160.1 },
+      reason: 'Manual entry'
+    });
+    request.flush({});
+  });
+
+  it('loads the newest darts of a game with the requested limit', () => {
+    service.gameDarts('game-123', 10).subscribe();
+
+    const request = http.expectOne('/api/v1/games/game-123/darts?limit=10');
+    expect(request.request.method).toBe('GET');
+    request.flush({ items: [] });
+  });
+
   it('uses the root vision routes that the calibration page uses', () => {
     service.cameras().subscribe();
     service.tipModelStatus().subscribe();
@@ -108,5 +93,34 @@ describe('BackendApiService', () => {
     expect(statusRequest.request.method).toBe('GET');
     camerasRequest.flush([]);
     statusRequest.flush({ ready: false, modelType: 'test', detail: null });
+  });
+
+  it('talks to the vision autopilot on root paths', () => {
+    const status = makeAutopilot();
+    const received: unknown[] = [];
+    service.autopilotStatus().subscribe((value) => received.push(value));
+    service.autopilotCommand('rearm').subscribe((value) => received.push(value));
+    service.confirmCameraViews().subscribe();
+    service.autopilotEvents(20).subscribe();
+
+    http.expectOne({ method: 'GET', url: '/auto/status' }).flush(status);
+    const rearm = http.expectOne({ method: 'POST', url: '/auto/rearm' });
+    expect(rearm.request.body).toBeNull();
+    rearm.flush(status);
+    const confirm = http.expectOne({ method: 'POST', url: '/calibrations/confirm-views' });
+    expect(confirm.request.body).toBeNull();
+    confirm.flush({ confirmedCameraIds: [1, 2] });
+    http.expectOne({ method: 'GET', url: '/auto/events?limit=20' }).flush({ items: [] });
+    expect(received).toEqual([status, status]);
+  });
+
+  it('rejects an autopilot status that lacks what the dashboard needs', () => {
+    const errors: Error[] = [];
+    service.autopilotStatus().subscribe({ error: (error: Error) => errors.push(error) });
+
+    http.expectOne('/auto/status').flush({ state: 'ready', enabled: true });
+
+    expect(errors.length).toBe(1);
+    expect(errors[0].message).toContain('unexpected autopilot status');
   });
 });
