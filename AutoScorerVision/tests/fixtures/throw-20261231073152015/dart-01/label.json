@@ -1,0 +1,132 @@
+{
+  "dartIndex": 1,
+  "targetBoardMm": {
+    "x": 8.994915035009084,
+    "y": 15.006319340780854
+  },
+  "isMiss": false,
+  "labelSource": "model_confirmed",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-01/before/camera-1.jpg",
+      "afterImage": "dart-01/after/camera-1.jpg",
+      "changeRegions": [
+        [
+          529,
+          553,
+          55,
+          125
+        ],
+        [
+          524,
+          681,
+          17,
+          16
+        ],
+        [
+          574,
+          525,
+          16,
+          25
+        ],
+        [
+          519,
+          702,
+          15,
+          7
+        ]
+      ],
+      "tipVisible": true,
+      "flightVisible": false
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "dart-01/before/camera-0.jpg",
+      "afterImage": "dart-01/after/camera-0.jpg",
+      "changeRegions": [
+        [
+          733,
+          688,
+          38,
+          32
+        ],
+        [
+          698,
+          562,
+          21,
+          49
+        ],
+        [
+          706,
+          692,
+          19,
+          28
+        ],
+        [
+          695,
+          542,
+          12,
+          12
+        ],
+        [
+          692,
+          525,
+          10,
+          9
+        ]
+      ],
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImageRegionPx": {
+        "x": 691.4239708013525,
+        "y": 670.2228159740446,
+        "width": 87.93945574580005,
+        "height": 49.77718402595542
+      },
+      "flightImagePointPx": {
+        "x": 735.3936986742526,
+        "y": 695.1114079870223
+      }
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-01/before/camera-3.jpg",
+      "afterImage": "dart-01/after/camera-3.jpg",
+      "changeRegions": [
+        [
+          681,
+          570,
+          40,
+          82
+        ],
+        [
+          671,
+          530,
+          23,
+          36
+        ],
+        [
+          720,
+          668,
+          12,
+          30
+        ],
+        [
+          730,
+          708,
+          15,
+          12
+        ],
+        [
+          666,
+          512,
+          9,
+          13
+        ]
+      ],
+      "tipVisible": true,
+      "flightVisible": false
+    }
+  ]
+}

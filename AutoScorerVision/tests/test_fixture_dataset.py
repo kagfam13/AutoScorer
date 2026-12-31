@@ -127,6 +127,105 @@ class FixtureDatasetTests(unittest.TestCase):
         self.assertEqual(report.visible_camera_views, {})
         self.assertEqual(report.unreviewed_camera_views, {1: 1})
 
+    def test_counts_missed_darts_beyond_the_scoring_surface(self) -> None:
+        self.write_fixture()
+        manifest_path = self.root / "sample" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["darts"][0]["targetBoardMm"] = {"x": 0, "y": 175}
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        report = inspect_fixture_dataset(self.root)
+
+        self.assertEqual(report.miss_dart_count, 1)
+        self.assertEqual(report.issues, [])
+
+    def test_reports_miss_flag_that_disagrees_with_board_coordinate(self) -> None:
+        self.write_fixture()
+        manifest_path = self.root / "sample" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["darts"][0]["isMiss"] = True
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        report = inspect_fixture_dataset(self.root)
+
+        self.assertTrue(any("isMiss does not match" in issue for issue in report.issues))
+
+    def test_accepts_confirmed_model_label_without_a_labeled_camera(self) -> None:
+        self.write_fixture()
+        manifest_path = self.root / "sample" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["darts"][0]["labelSource"] = "model_confirmed"
+        del manifest["darts"][0]["labeledCameraId"]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        report = inspect_fixture_dataset(self.root)
+
+        self.assertEqual(report.issues, [])
+
+    def test_accepts_and_counts_valid_flight_hard_negative_annotations(self) -> None:
+        self.write_fixture()
+        manifest_path = self.root / "sample" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["cameras"][0].update({"imageWidth": 8, "imageHeight": 8})
+        manifest["darts"][0]["views"][0].update(
+            {
+                "flightVisible": True,
+                "flightImagePointPx": {"x": 6.5, "y": 5.5},
+                "flightImageRegionPx": {
+                    "x": 5.5,
+                    "y": 4.5,
+                    "width": 2,
+                    "height": 2,
+                },
+            }
+        )
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        report = inspect_fixture_dataset(self.root)
+
+        self.assertEqual(report.flight_negative_camera_views, {1: 1})
+        self.assertEqual(report.issues, [])
+
+    def test_rejects_invalid_flight_point_or_missing_visibility_flag(self) -> None:
+        self.write_fixture()
+        manifest_path = self.root / "sample" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        view = manifest["darts"][0]["views"][0]
+        view["flightVisible"] = True
+        view["flightImagePointPx"] = {"x": 8, "y": 5}
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        report = inspect_fixture_dataset(self.root)
+
+        self.assertTrue(
+            any("flightImagePointPx must be inside" in issue for issue in report.issues)
+        )
+
+    def test_rejects_region_when_center_does_not_match_saved_point(self) -> None:
+        self.write_fixture()
+        manifest_path = self.root / "sample" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["cameras"][0].update({"imageWidth": 8, "imageHeight": 8})
+        manifest["darts"][0]["views"][0].update(
+            {
+                "flightVisible": True,
+                "flightImagePointPx": {"x": 2, "y": 2},
+                "flightImageRegionPx": {
+                    "x": 4,
+                    "y": 4,
+                    "width": 2,
+                    "height": 2,
+                },
+            }
+        )
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        report = inspect_fixture_dataset(self.root)
+
+        self.assertTrue(
+            any("flight point must match" in issue for issue in report.issues)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

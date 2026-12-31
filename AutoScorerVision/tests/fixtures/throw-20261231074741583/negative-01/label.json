@@ -1,0 +1,24 @@
+{
+  "sampleIndex": 1,
+  "label": "no_new_dart",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "negative-01/before/camera-1.jpg",
+      "afterImage": "negative-01/after/camera-1.jpg",
+      "changeRegions": []
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "negative-01/before/camera-0.jpg",
+      "afterImage": "negative-01/after/camera-0.jpg",
+      "changeRegions": []
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "negative-01/before/camera-3.jpg",
+      "afterImage": "negative-01/after/camera-3.jpg",
+      "changeRegions": []
+    }
+  ]
+}

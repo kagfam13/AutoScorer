@@ -1,0 +1,136 @@
+{
+  "dartIndex": 2,
+  "targetBoardMm": {
+    "x": -16.94379307894542,
+    "y": 29.01371420450505
+  },
+  "isMiss": false,
+  "labelSource": "manual_board",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-02/before/camera-1.jpg",
+      "afterImage": "dart-02/after/camera-1.jpg",
+      "changeRegions": [
+        [
+          467,
+          532,
+          52,
+          74
+        ],
+        [
+          439,
+          608,
+          35,
+          42
+        ],
+        [
+          427,
+          654,
+          23,
+          19
+        ],
+        [
+          418,
+          680,
+          14,
+          7
+        ]
+      ],
+      "tipVisible": true,
+      "flightVisible": false
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "dart-02/before/camera-0.jpg",
+      "afterImage": "dart-02/after/camera-0.jpg",
+      "changeRegions": [
+        [
+          843,
+          685,
+          45,
+          35
+        ],
+        [
+          784,
+          555,
+          27,
+          51
+        ],
+        [
+          771,
+          517,
+          22,
+          32
+        ],
+        [
+          809,
+          690,
+          20,
+          30
+        ],
+        [
+          763,
+          489,
+          16,
+          24
+        ],
+        [
+          832,
+          694,
+          8,
+          26
+        ],
+        [
+          755,
+          462,
+          10,
+          17
+        ]
+      ],
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImageRegionPx": {
+        "x": 788.1573721217326,
+        "y": 663.6270814447254,
+        "width": 131.9091836187,
+        "height": 56.37291855527462
+      },
+      "flightImagePointPx": {
+        "x": 854.1119639310825,
+        "y": 691.8135407223626
+      }
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-02/before/camera-3.jpg",
+      "afterImage": "dart-02/after/camera-3.jpg",
+      "changeRegions": [
+        [
+          712,
+          664,
+          97,
+          56
+        ],
+        [
+          635,
+          470,
+          82,
+          176
+        ]
+      ],
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImageRegionPx": {
+        "x": 682.6300252267725,
+        "y": 659.229925091846,
+        "width": 136.30615640599,
+        "height": 60.770074908154015
+      },
+      "flightImagePointPx": {
+        "x": 750.7831034297676,
+        "y": 689.6149625459229
+      }
+    }
+  ]
+}

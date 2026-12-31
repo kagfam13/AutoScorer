@@ -1,0 +1,146 @@
+{
+  "dartIndex": 2,
+  "targetBoardMm": {
+    "x": -6.368995502712773,
+    "y": 138.679169399819
+  },
+  "isMiss": false,
+  "labelSource": "model_confirmed",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-02/before/camera-1.jpg",
+      "afterImage": "dart-02/after/camera-1.jpg",
+      "changeRegions": [
+        [
+          0,
+          556,
+          183,
+          164
+        ],
+        [
+          178,
+          430,
+          135,
+          117
+        ],
+        [
+          0,
+          644,
+          37,
+          26
+        ],
+        [
+          0,
+          705,
+          35,
+          15
+        ],
+        [
+          302,
+          414,
+          19,
+          18
+        ]
+      ],
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImageRegionPx": {
+        "x": 0.0,
+        "y": 575.6839543871367,
+        "width": 144.00085878374753,
+        "height": 144.31604561286326
+      },
+      "flightImagePointPx": {
+        "x": 72.00042939187377,
+        "y": 647.8419771935684
+      }
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "dart-02/before/camera-0.jpg",
+      "afterImage": "dart-02/after/camera-0.jpg",
+      "changeRegions": [
+        [
+          897,
+          637,
+          42,
+          83
+        ],
+        [
+          889,
+          617,
+          13,
+          10
+        ],
+        [
+          860,
+          534,
+          8,
+          8
+        ],
+        [
+          869,
+          566,
+          11,
+          5
+        ]
+      ],
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImageRegionPx": {
+        "x": 880.4938006548226,
+        "y": 685.6128632091226,
+        "width": 98.93188771402504,
+        "height": 34.387136790877435
+      },
+      "flightImagePointPx": {
+        "x": 929.9597445118352,
+        "y": 702.8064316045613
+      }
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-02/before/camera-3.jpg",
+      "afterImage": "dart-02/after/camera-3.jpg",
+      "changeRegions": [
+        [
+          1047,
+          557,
+          184,
+          163
+        ],
+        [
+          971,
+          473,
+          86,
+          87
+        ],
+        [
+          890,
+          386,
+          76,
+          68
+        ],
+        [
+          871,
+          363,
+          14,
+          13
+        ]
+      ],
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImageRegionPx": {
+        "x": 1005.8075250925876,
+        "y": 533.9109690347822,
+        "width": 274.19247490741236,
+        "height": 186.08903096521783
+      },
+      "flightImagePointPx": {
+        "x": 1142.9037625462938,
+        "y": 626.9554845173911
+      }
+    }
+  ]
+}

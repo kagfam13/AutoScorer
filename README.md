@@ -86,6 +86,20 @@ Java backend at `127.0.0.1:8080` and the Python vision routes at
 its root-relative API calls also pass through the proxy. The UI only changes
 game state after an explicit confirm or correction.
 
+Record offline vision fixtures at <http://localhost:4200/test-fixtures>.
+After capturing a throw, the trained tip model pre-fills a proposed position
+when it can find one; confirm it or click the diagram to override it. Treat
+ranking margins as heuristics, not confidence. The shaded band just outside
+the double wire marks a miss; labels are accepted up to 20 mm outside the
+scoring surface. The manifest and training-data export retain the `isMiss`
+annotation while still treating the camera view as a dart-tip localization
+example.
+For each view where the tip is visible, the fixture workflow also asks you to
+draw a box around the dart's full flight in the camera image (or record that it
+is not visible). Changed pixels within that region become multiple hard-negative
+training patches so the tip model learns not to rank the flight above the
+board-entry point.
+
 Before trying the model, calibrate each camera, capture a baseline with the
 board clear, then throw one dart. Review the estimates before using **Queue
 reviewed estimate for Java**. Set a fresh baseline before each later throw and

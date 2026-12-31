@@ -1,0 +1,441 @@
+{
+  "formatVersion": 2,
+  "description": "Manually labeled dart throws",
+  "recordedAtUtc": "2026-12-30T18:12:29+00:00",
+  "provenance": "Recorded with the guided fixture workflow. Every transition has per-camera before/after images. Each dart's labelSource identifies how its manually supplied board coordinate was obtained. Visible flight points are optional per-camera hard-negative labels.",
+  "maximumTipErrorMm": 25.0,
+  "negativeTransitions": [],
+  "emptyBoardImages": {
+    "1": "empty/camera-1.jpg",
+    "0": "empty/camera-0.jpg",
+    "3": "empty/camera-3.jpg"
+  },
+  "cameras": [
+    {
+      "cameraId": 1,
+      "imageWidth": 1280,
+      "imageHeight": 720,
+      "homography": [
+        [
+          0.17683221998015702,
+          -0.35129432230491836,
+          87.7251525070148
+        ],
+        [
+          -0.14792358420946264,
+          -0.31631780332666987,
+          262.549413189903
+        ],
+        [
+          0.00010532601733852393,
+          -0.0010065271741221246,
+          1.0
+        ]
+      ]
+    },
+    {
+      "cameraId": 0,
+      "imageWidth": 1280,
+      "imageHeight": 720,
+      "homography": [
+        [
+          -0.1622884085578908,
+          0.39833033802643086,
+          -67.82186328518252
+        ],
+        [
+          0.15859300732870116,
+          0.39080474501238277,
+          -276.31825795346913
+        ],
+        [
+          6.935264591882316e-05,
+          -0.0013090481023178015,
+          1.0
+        ]
+      ]
+    },
+    {
+      "cameraId": 3,
+      "imageWidth": 1280,
+      "imageHeight": 720,
+      "homography": [
+        [
+          0.1672395407495379,
+          0.3023070087433743,
+          -261.4748424622531
+        ],
+        [
+          0.13108958820375893,
+          -0.31652227155822693,
+          83.24115469587068
+        ],
+        [
+          -6.405049469958117e-05,
+          -0.0009358141534818467,
+          1.0
+        ]
+      ]
+    }
+  ],
+  "darts": [
+    {
+      "dartIndex": 1,
+      "targetBoardMm": {
+        "x": 30.633843978621485,
+        "y": 69.4257818652219
+      },
+      "isMiss": false,
+      "labelSource": "model_confirmed",
+      "views": [
+        {
+          "cameraId": 1,
+          "beforeImage": "dart-01/before/camera-1.jpg",
+          "afterImage": "dart-01/after/camera-1.jpg",
+          "tipVisible": true,
+          "flightVisible": true,
+          "flightImagePointPx": {
+            "x": 363.84949814824756,
+            "y": 650.4356123860871
+          },
+          "changeRegions": [
+            [
+              230,
+              595,
+              180,
+              125
+            ],
+            [
+              412,
+              454,
+              113,
+              135
+            ],
+            [
+              304,
+              708,
+              21,
+              12
+            ]
+          ]
+        },
+        {
+          "cameraId": 0,
+          "beforeImage": "dart-01/before/camera-0.jpg",
+          "afterImage": "dart-01/after/camera-0.jpg",
+          "tipVisible": true,
+          "flightVisible": true,
+          "flightImagePointPx": {
+            "x": 792.5543449090226,
+            "y": 698.8043322677609
+          },
+          "changeRegions": [
+            [
+              742,
+              558,
+              31,
+              73
+            ],
+            [
+              797,
+              699,
+              34,
+              21
+            ],
+            [
+              726,
+              501,
+              21,
+              52
+            ],
+            [
+              781,
+              706,
+              11,
+              14
+            ]
+          ]
+        },
+        {
+          "cameraId": 3,
+          "beforeImage": "dart-01/before/camera-3.jpg",
+          "afterImage": "dart-01/after/camera-3.jpg",
+          "tipVisible": true,
+          "flightVisible": true,
+          "flightImagePointPx": {
+            "x": 935.4559604959476,
+            "y": 663.6270814447254
+          },
+          "changeRegions": [
+            [
+              919,
+              654,
+              120,
+              66
+            ],
+            [
+              828,
+              538,
+              51,
+              55
+            ],
+            [
+              872,
+              590,
+              42,
+              44
+            ],
+            [
+              793,
+              501,
+              34,
+              35
+            ],
+            [
+              775,
+              477,
+              10,
+              9
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "dartIndex": 2,
+      "targetBoardMm": {
+        "x": -65.33148582391811,
+        "y": -85.90705606480492
+      },
+      "isMiss": false,
+      "labelSource": "manual_board",
+      "views": [
+        {
+          "cameraId": 1,
+          "beforeImage": "dart-02/before/camera-1.jpg",
+          "afterImage": "dart-02/after/camera-1.jpg",
+          "tipVisible": true,
+          "flightVisible": false,
+          "changeRegions": [
+            [
+              606,
+              660,
+              30,
+              60
+            ]
+          ]
+        },
+        {
+          "cameraId": 0,
+          "beforeImage": "dart-02/before/camera-0.jpg",
+          "afterImage": "dart-02/after/camera-0.jpg",
+          "tipVisible": true,
+          "flightVisible": true,
+          "flightImagePointPx": {
+            "x": 698.0194299822875,
+            "y": 617.4569397394914
+          },
+          "changeRegions": [
+            [
+              660,
+              600,
+              47,
+              120
+            ],
+            [
+              708,
+              612,
+              69,
+              103
+            ],
+            [
+              698,
+              627,
+              50,
+              93
+            ],
+            [
+              637,
+              365,
+              28,
+              72
+            ],
+            [
+              669,
+              506,
+              27,
+              73
+            ],
+            [
+              658,
+              466,
+              23,
+              32
+            ],
+            [
+              631,
+              332,
+              11,
+              20
+            ]
+          ]
+        },
+        {
+          "cameraId": 3,
+          "beforeImage": "dart-02/before/camera-3.jpg",
+          "afterImage": "dart-02/after/camera-3.jpg",
+          "tipVisible": true,
+          "flightVisible": false,
+          "changeRegions": [
+            [
+              394,
+              568,
+              25,
+              109
+            ],
+            [
+              1005,
+              700,
+              33,
+              17
+            ],
+            [
+              410,
+              716,
+              14,
+              4
+            ],
+            [
+              394,
+              549,
+              6,
+              17
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "dartIndex": 3,
+      "targetBoardMm": {
+        "x": 8.298354998161532,
+        "y": 39.55445042852963
+      },
+      "isMiss": false,
+      "labelSource": "model_confirmed",
+      "views": [
+        {
+          "cameraId": 1,
+          "beforeImage": "dart-03/before/camera-1.jpg",
+          "afterImage": "dart-03/after/camera-1.jpg",
+          "tipVisible": true,
+          "flightVisible": false,
+          "changeRegions": [
+            [
+              507,
+              518,
+              35,
+              99
+            ],
+            [
+              493,
+              620,
+              25,
+              48
+            ],
+            [
+              487,
+              672,
+              17,
+              14
+            ],
+            [
+              484,
+              693,
+              14,
+              7
+            ],
+            [
+              479,
+              705,
+              7,
+              15
+            ],
+            [
+              537,
+              501,
+              10,
+              8
+            ]
+          ]
+        },
+        {
+          "cameraId": 0,
+          "beforeImage": "dart-03/before/camera-0.jpg",
+          "afterImage": "dart-03/after/camera-0.jpg",
+          "tipVisible": true,
+          "flightVisible": false,
+          "changeRegions": [
+            [
+              735,
+              588,
+              17,
+              35
+            ],
+            [
+              719,
+              477,
+              10,
+              37
+            ],
+            [
+              731,
+              561,
+              14,
+              20
+            ]
+          ]
+        },
+        {
+          "cameraId": 3,
+          "beforeImage": "dart-03/before/camera-3.jpg",
+          "afterImage": "dart-03/after/camera-3.jpg",
+          "tipVisible": true,
+          "flightVisible": false,
+          "changeRegions": [
+            [
+              698,
+              510,
+              26,
+              84
+            ],
+            [
+              711,
+              597,
+              22,
+              40
+            ],
+            [
+              730,
+              710,
+              16,
+              10
+            ],
+            [
+              695,
+              487,
+              8,
+              19
+            ],
+            [
+              719,
+              640,
+              14,
+              11
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

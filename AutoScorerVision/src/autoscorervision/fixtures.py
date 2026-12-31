@@ -7,12 +7,15 @@ import re
 import shutil
 import tempfile
 import threading
+from collections.abc import Callable
 
 import cv2
 import numpy as np
 
 from autoscorervision.calibration import CameraCalibration
 from autoscorervision.detector import ChangedRegion, FrameChangeDetector
+from autoscorervision.fusion import fuse_board_predictions
+from autoscorervision.tip_model import TipModelCandidate
 
 
 @dataclass
@@ -37,6 +40,8 @@ class FixtureRecorder:
     """Records a baseline and up to three manually labeled throw transitions."""
 
     _MAX_DARTS = 3
+    _SCORING_SURFACE_RADIUS_MM = 170.0
+    _MAX_LABEL_RADIUS_MM = 190.0
 
     def __init__(self, fixture_root: Path) -> None:
         self._fixture_root = fixture_root
@@ -177,24 +182,265 @@ class FixtureRecorder:
         board_x: float,
         board_y: float,
         view_visibility: dict[int, bool],
+        label_source: str = "manual_board",
+        flight_image_points: dict[int, dict[str, float] | None] | None = None,
+        flight_image_regions: dict[int, dict[str, float] | None] | None = None,
     ) -> dict[str, object]:
         with self._lock:
             session = self._get_session(name)
             self._require_pending_dart(session)
+            if label_source not in ("manual_board", "model_confirmed"):
+                raise ValueError("labelSource must be manual_board or model_confirmed")
             if not np.isfinite(board_x) or not np.isfinite(board_y):
                 raise ValueError("Board point coordinates must be finite")
-            if np.hypot(board_x, board_y) > 170:
-                raise ValueError("Board point must be on the scoring surface")
+            if np.hypot(board_x, board_y) > self._MAX_LABEL_RADIUS_MM:
+                raise ValueError("Board point must be within 20 mm of the scoring surface")
             if set(view_visibility) != set(session.camera_ids):
                 raise ValueError("Review dart visibility in every camera before saving")
             if any(type(visible) is not bool for visible in view_visibility.values()):
                 raise ValueError("Camera visibility values must be true or false")
+            if flight_image_points is not None and flight_image_regions is not None:
+                raise ValueError("Provide flight points or flight regions, not both")
+            flight_annotations = (
+                flight_image_regions
+                if flight_image_regions is not None
+                else flight_image_points
+            )
+            if flight_annotations is not None:
+                visible_camera_ids = {
+                    camera_id
+                    for camera_id, visible in view_visibility.items()
+                    if visible
+                }
+                if set(flight_annotations) != visible_camera_ids:
+                    raise ValueError(
+                        "Review the flight in every camera where the dart tip is visible"
+                    )
+                for camera_id, annotation in flight_annotations.items():
+                    if annotation is None:
+                        continue
+                    frame = session.pending_frames[camera_id]
+                    if flight_image_regions is None:
+                        x, y = annotation.get("x"), annotation.get("y")
+                        valid = (
+                            isinstance(x, (int, float))
+                            and not isinstance(x, bool)
+                            and np.isfinite(x)
+                            and isinstance(y, (int, float))
+                            and not isinstance(y, bool)
+                            and np.isfinite(y)
+                            and 0 <= x < frame.shape[1]
+                            and 0 <= y < frame.shape[0]
+                        )
+                        error = "Flight point"
+                    else:
+                        x, y = annotation.get("x"), annotation.get("y")
+                        width, height = (
+                            annotation.get("width"),
+                            annotation.get("height"),
+                        )
+                        valid = (
+                            all(
+                                isinstance(value, (int, float))
+                                and not isinstance(value, bool)
+                                and np.isfinite(value)
+                                for value in (x, y, width, height)
+                            )
+                            and width > 0
+                            and height > 0
+                            and 0 <= x < frame.shape[1]
+                            and 0 <= y < frame.shape[0]
+                            and x + width <= frame.shape[1]
+                            and y + height <= frame.shape[0]
+                        )
+                        error = "Flight region"
+                    if not valid:
+                        raise ValueError(
+                            f"{error} for camera {camera_id} must be within its image"
+                        )
             return self._save_dart_label(
                 session,
                 {"x": board_x, "y": board_y},
-                label_source="manual_board",
+                label_source=label_source,
                 view_visibility=view_visibility,
+                flight_image_points=flight_image_points,
+                flight_image_regions=flight_image_regions,
             )
+
+    def suggest_position(
+        self,
+        name: str,
+        predict: Callable[
+            [np.ndarray, np.ndarray],
+            TipModelCandidate | None,
+        ] | None,
+    ) -> dict[str, object]:
+        with self._lock:
+            session = self._get_session(name)
+            self._require_pending_dart(session)
+            if predict is None:
+                return {
+                    "status": "model_unavailable",
+                    "boardPointMm": None,
+                    "source": None,
+                    "cameraCandidates": [],
+                    "detail": "The trained dart-tip model is unavailable; select the position manually.",
+                }
+
+            camera_candidates: list[dict[str, object]] = []
+            fusion_candidates: list[dict[str, object]] = []
+            for camera_id in session.camera_ids:
+                try:
+                    candidate = predict(
+                        session.previous_frames[camera_id],
+                        session.pending_frames[camera_id],
+                    )
+                except ValueError as error:
+                    camera_candidates.append(
+                        {
+                            "cameraId": camera_id,
+                            "status": "model_error",
+                            "detail": str(error),
+                            "imagePointPx": None,
+                            "boardPointMm": None,
+                            "rankingMargin": None,
+                        }
+                    )
+                    continue
+
+                if candidate is None:
+                    camera_candidates.append(
+                        {
+                            "cameraId": camera_id,
+                            "status": "no_candidate",
+                            "detail": "No model candidate passed its ranking threshold",
+                            "imagePointPx": None,
+                            "boardPointMm": None,
+                            "rankingMargin": None,
+                        }
+                    )
+                    continue
+
+                image_point = {"x": candidate.image_x, "y": candidate.image_y}
+                try:
+                    board_point = session.calibrations[camera_id].project(
+                        candidate.image_x,
+                        candidate.image_y,
+                        image_width=session.pending_frames[camera_id].shape[1],
+                        image_height=session.pending_frames[camera_id].shape[0],
+                    )
+                except ValueError as error:
+                    camera_candidates.append(
+                        {
+                            "cameraId": camera_id,
+                            "status": "projection_error",
+                            "detail": str(error),
+                            "imagePointPx": image_point,
+                            "boardPointMm": None,
+                            "rankingMargin": candidate.score,
+                        }
+                    )
+                    continue
+
+                if not all(
+                    np.isfinite(value)
+                    for value in (
+                        candidate.image_x,
+                        candidate.image_y,
+                        candidate.score,
+                        board_point["x"],
+                        board_point["y"],
+                    )
+                ):
+                    camera_candidates.append(
+                        {
+                            "cameraId": camera_id,
+                            "status": "model_error",
+                            "detail": "Model candidate contains non-finite coordinates or ranking margin",
+                            "imagePointPx": None,
+                            "boardPointMm": None,
+                            "rankingMargin": None,
+                        }
+                    )
+                    continue
+
+                candidate_result = {
+                    "cameraId": camera_id,
+                    "status": "candidate",
+                    "detail": None,
+                    "imagePointPx": image_point,
+                    "boardPointMm": board_point,
+                    "rankingMargin": candidate.score,
+                }
+                camera_candidates.append(candidate_result)
+                fusion_candidates.append(
+                    {
+                        "cameraId": camera_id,
+                        "status": "candidate",
+                        "boardMm": board_point,
+                    }
+                )
+
+            fused = fuse_board_predictions(fusion_candidates)
+            board_point = fused["boardMm"]
+            source = "camera_fusion" if board_point is not None else None
+            selected_camera_id = None
+            camera_ids = fused["cameraIds"]
+            detail = fused["detail"]
+            if board_point is None:
+                valid_candidates = [
+                    candidate
+                    for candidate in camera_candidates
+                    if candidate["status"] == "candidate"
+                ]
+                if valid_candidates:
+                    best_candidate = max(
+                        valid_candidates,
+                        key=lambda candidate: candidate["rankingMargin"],
+                    )
+                    board_point = best_candidate["boardPointMm"]
+                    source = "single_camera_candidate"
+                    selected_camera_id = best_candidate["cameraId"]
+                    camera_ids = [selected_camera_id]
+                    if fused["status"] == "disagreement":
+                        detail = (
+                            "Camera estimates disagree; initialized from the camera with "
+                            "the highest ranking margin. Verify or replace it manually."
+                        )
+                    else:
+                        detail = (
+                            "Only one camera produced a usable estimate. Verify or replace "
+                            "it manually."
+                        )
+
+            if board_point is not None and np.hypot(
+                board_point["x"], board_point["y"]
+            ) > self._MAX_LABEL_RADIUS_MM:
+                board_point = None
+                source = None
+                selected_camera_id = None
+                camera_ids = []
+                detail = (
+                    "The model estimate is outside the fixture labeling area "
+                    "(20 mm beyond the scoring surface). Select the position manually."
+                )
+                status = "outside_label_area"
+            else:
+                status = fused["status"]
+
+            if board_point is None and status != "outside_label_area":
+                detail = detail or "No calibrated model estimate is available; select the position manually."
+
+            return {
+                "status": status,
+                "boardPointMm": board_point,
+                "source": source,
+                "selectedCameraId": selected_camera_id,
+                "cameraIds": camera_ids,
+                "cameraCandidates": camera_candidates,
+                "detail": detail,
+                "scoreMeaning": "SVM ranking margin, not a probability or confidence",
+            }
 
     def _save_dart_label(
         self,
@@ -204,31 +450,59 @@ class FixtureRecorder:
         camera_id: int | None = None,
         image_point: dict[str, float] | None = None,
         view_visibility: dict[int, bool] | None = None,
+        flight_image_points: dict[int, dict[str, float] | None] | None = None,
+        flight_image_regions: dict[int, dict[str, float] | None] | None = None,
     ) -> dict[str, object]:
+        radius = float(np.hypot(board_point["x"], board_point["y"]))
+        if not np.isfinite(radius) or radius > self._MAX_LABEL_RADIUS_MM:
+            raise ValueError("Board point must be within 20 mm of the scoring surface")
+        is_miss = radius > self._SCORING_SURFACE_RADIUS_MM
         dart_index = len(session.darts) + 1
         dart_name = f"dart-{dart_index:02d}"
         destination = session.temporary_path / dart_name
+        view_records = []
+        for fixture_camera_id in session.camera_ids:
+            view: dict[str, object] = {
+                "cameraId": fixture_camera_id,
+                "beforeImage": f"{dart_name}/before/camera-{fixture_camera_id}.jpg",
+                "afterImage": f"{dart_name}/after/camera-{fixture_camera_id}.jpg",
+                "changeRegions": [
+                    [region.x, region.y, region.width, region.height]
+                    for region in session.pending_regions[fixture_camera_id]
+                ],
+            }
+            if view_visibility is not None:
+                view["tipVisible"] = view_visibility[fixture_camera_id]
+            if (
+                view_visibility is not None
+                and view_visibility[fixture_camera_id]
+                and flight_image_points is not None
+            ):
+                flight_point = flight_image_points[fixture_camera_id]
+                view["flightVisible"] = flight_point is not None
+                if flight_point is not None:
+                    view["flightImagePointPx"] = flight_point
+            if (
+                view_visibility is not None
+                and view_visibility[fixture_camera_id]
+                and flight_image_regions is not None
+            ):
+                flight_region = flight_image_regions[fixture_camera_id]
+                view["flightVisible"] = flight_region is not None
+                if flight_region is not None:
+                    view["flightImageRegionPx"] = flight_region
+                    view["flightImagePointPx"] = {
+                        "x": flight_region["x"] + flight_region["width"] / 2,
+                        "y": flight_region["y"] + flight_region["height"] / 2,
+                    }
+            view_records.append(view)
+
         dart_record: dict[str, object] = {
             "dartIndex": dart_index,
             "targetBoardMm": board_point,
+            "isMiss": is_miss,
             "labelSource": label_source,
-            "views": [
-                {
-                    "cameraId": fixture_camera_id,
-                    "beforeImage": f"{dart_name}/before/camera-{fixture_camera_id}.jpg",
-                    "afterImage": f"{dart_name}/after/camera-{fixture_camera_id}.jpg",
-                    **(
-                        {"tipVisible": view_visibility[fixture_camera_id]}
-                        if view_visibility is not None
-                        else {}
-                    ),
-                    "changeRegions": [
-                        [region.x, region.y, region.width, region.height]
-                        for region in session.pending_regions[fixture_camera_id]
-                    ],
-                }
-                for fixture_camera_id in session.camera_ids
-            ],
+            "views": view_records,
         }
         if camera_id is not None and image_point is not None:
             dart_record["labeledCameraId"] = camera_id
@@ -267,6 +541,7 @@ class FixtureRecorder:
         return {
             "dartIndex": dart_index,
             "targetBoardMm": board_point,
+            "isMiss": is_miss,
             "cameraIds": list(session.camera_ids),
             "canAddAnother": dart_index < self._MAX_DARTS,
         }
@@ -393,7 +668,8 @@ class FixtureRecorder:
                 "provenance": (
                     "Recorded with the guided fixture workflow. Every transition "
                     "has per-camera before/after images. Each dart's labelSource "
-                    "identifies how its manually supplied board coordinate was obtained."
+                    "identifies how its manually supplied board coordinate was obtained. "
+                    "Visible flight regions are optional per-camera hard-negative labels."
                 ),
                 "maximumTipErrorMm": session.maximum_tip_error_mm,
                 "negativeTransitions": session.negative_transitions,

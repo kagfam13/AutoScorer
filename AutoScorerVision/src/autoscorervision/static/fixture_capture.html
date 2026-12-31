@@ -19,6 +19,8 @@
     button:disabled { opacity: .5; cursor: default; }
     #preview { position: relative; display: inline-block; max-width: 100%; margin-top: 12px; }
     #snapshot { display: block; max-width: 100%; height: auto; }
+    #snapshot.marking-flight { cursor: crosshair; touch-action: none; }
+    #flight-marker { position: absolute; border: 2px dashed #ffd45c; background: rgb(255 212 92 / 15%); pointer-events: none; box-sizing: border-box; }
     #board { display: block; width: 100%; max-width: 440px; margin: 0 auto; cursor: crosshair; touch-action: manipulation; }
     #board-panel { border: 1px solid #394957; border-radius: 8px; padding: 12px; }
     #board-coordinate { min-height: 1.5em; color: #9bd0ff; }
@@ -30,12 +32,12 @@
 </head>
 <body>
   <h1>Record dart test fixture</h1>
-  <p class="small">Capture an empty board, then add up to three darts one at a time. Leave earlier darts in place. Each throw saves before/after images from every camera; select its physical impact point on the 2D board. For useful no-dart examples, include realistic shadows or lighting changes without throwing.</p>
+  <p class="small">Capture an empty board, then add up to three darts one at a time. Leave earlier darts in place. Each throw saves before/after images from every camera; select its physical impact point on the board diagram. Points outside the double wire are recorded as misses. For useful no-dart examples, include realistic shadows or lighting changes without throwing.</p>
 
   <section class="panel">
     <div class="toolbar">
       <label>Fixture folder name
-        <input id="name" maxlength="48" pattern="[a-z0-9][a-z0-9_-]{0,47}" required>
+        <input id="name" maxlength="48" pattern="[a-z0-9][a-z0-9_\-]{0,47}" required>
       </label>
       <label>Conditions / notes
         <input id="description" maxlength="200" placeholder="e.g. low light, close grouping, dart style">
@@ -64,20 +66,24 @@
       <span id="visibility-status" class="small"></span>
       <button id="mark-visible" class="secondary" type="button">Tip visible</button>
       <button id="mark-occluded" class="secondary" type="button">Occluded / unclear</button>
+      <button id="mark-flight" class="secondary" type="button" hidden>Flight visible — drag a box around it</button>
+      <button id="mark-flight-hidden" class="secondary" type="button" hidden>Flight not visible</button>
     </div>
     <p id="hint" class="small"></p>
     <div class="label-layout">
       <div>
         <div id="preview">
           <img id="snapshot" alt="Camera snapshot for reviewing the captured dart">
+          <span id="flight-marker" hidden aria-hidden="true"></span>
         </div>
-        <p class="small">Use the camera image to verify the throw. Choose its physical location on the board diagram.</p>
+        <p class="small">Drag a box around the newest dart's full flight in every camera where its tip is visible. Then choose the physical impact point on the board diagram.</p>
       </div>
       <div id="board-panel" hidden>
         <h2>Impact location on board</h2>
-        <p class="small">Click inside the outer double wire. The bull is (0, 0); +X is right and +Y is up.</p>
+        <p class="small">Click inside the outer double wire for a scoring-surface dart, or in the shaded area just outside it to label a miss. The diagram supports misses up to 20 mm beyond the wire. The bull is (0, 0); +X is right and +Y is up.</p>
         <svg id="board" viewBox="-190 -190 380 380" role="application" aria-label="Select dart impact location on the dartboard"></svg>
         <p id="board-coordinate" aria-live="polite"></p>
+        <p id="position-suggestion" class="small" aria-live="polite"></p>
       </div>
     </div>
     <p id="message" role="status"></p>
@@ -97,8 +103,15 @@
     let snapshotUrls = {};
     let selectedBoardPoint = null;
     let viewVisibility = {};
+    let flightImageRegionsPx = {};
     let dartCount = 0;
     let awaitingImpact = false;
+    let flightAnnotationMode = false;
+    let flightAnnotationCameraId = null;
+    let flightDragStart = null;
+    let flightPointerId = null;
+    let selectedIsMiss = false;
+    let selectedPointSource = "manual_board";
 
     const cameraSelect = document.getElementById("camera");
     const image = document.getElementById("snapshot");
@@ -107,6 +120,7 @@
     const boardCoordinate = document.getElementById("board-coordinate");
     const visibilityPanel = document.getElementById("visibility-review");
     const visibilityStatus = document.getElementById("visibility-status");
+    const flightMarker = document.getElementById("flight-marker");
     const message = document.getElementById("message");
     const addButton = document.getElementById("add-dart");
     const negativeButton = document.getElementById("capture-negative");
@@ -115,6 +129,8 @@
     const finishButton = document.getElementById("finish");
     const markVisibleButton = document.getElementById("mark-visible");
     const markOccludedButton = document.getElementById("mark-occluded");
+    const markFlightButton = document.getElementById("mark-flight");
+    const markFlightHiddenButton = document.getElementById("mark-flight-hidden");
 
     function setMessage(text, isError = false) {
       message.textContent = text;
@@ -124,33 +140,189 @@
     function refreshSnapshot() {
       const url = snapshotUrls[cameraSelect.value];
       if (url) image.src = `${url}?t=${Date.now()}`;
+      updateFlightMarker();
       renderVisibilityStatus();
     }
 
     function renderVisibilityStatus() {
       if (!awaitingImpact) return;
-      const currentStatus = viewVisibility[cameraSelect.value];
+      const cameraId = String(cameraSelect.value);
+      const currentStatus = viewVisibility[cameraId];
       const reviewedCount = Object.keys(viewVisibility).length;
-      visibilityStatus.textContent = currentStatus === undefined
-        ? `Camera ${cameraSelect.value}: mark whether the dart tip is visible. Reviewed ${reviewedCount}/${cameraIds.length}.`
-        : `Camera ${cameraSelect.value}: tip ${currentStatus ? "visible" : "occluded or unclear"}. Reviewed ${reviewedCount}/${cameraIds.length}.`;
+      const flightReviewCount = cameraIds.filter(id =>
+        viewVisibility[String(id)] === true
+        && Object.prototype.hasOwnProperty.call(flightImageRegionsPx, String(id))
+      ).length;
+      const flightReviewTotal = cameraIds.filter(id =>
+        viewVisibility[String(id)] === true
+      ).length;
+      if (flightAnnotationMode) {
+        visibilityStatus.textContent =
+          `Camera ${cameraId}: drag a box around the newest dart's full flight.`;
+      } else if (currentStatus === undefined) {
+        visibilityStatus.textContent =
+          `Camera ${cameraId}: mark whether the dart tip is visible. Reviewed tips ${reviewedCount}/${cameraIds.length}; flights ${flightReviewCount}/${flightReviewTotal}.`;
+      } else if (currentStatus) {
+        const flightReviewed = Object.prototype.hasOwnProperty.call(flightImageRegionsPx, cameraId);
+        const flightRegion = flightImageRegionsPx[cameraId];
+        visibilityStatus.textContent = flightReviewed
+          ? flightRegion
+            ? `Camera ${cameraId}: tip and flight reviewed.`
+            : `Camera ${cameraId}: tip visible; flight marked not visible.`
+          : `Camera ${cameraId}: tip visible. Mark the flight or indicate it is not visible. Flights ${flightReviewCount}/${flightReviewTotal}.`;
+      } else {
+        visibilityStatus.textContent =
+          `Camera ${cameraId}: tip occluded or unclear. Reviewed tips ${reviewedCount}/${cameraIds.length}.`;
+      }
+      markVisibleButton.hidden = currentStatus !== undefined;
+      markOccludedButton.hidden = currentStatus !== undefined;
+      markFlightButton.hidden = currentStatus !== true || flightAnnotationMode;
+      markFlightHiddenButton.hidden = currentStatus !== true || flightAnnotationMode;
+      const hasFlightReview = Object.prototype.hasOwnProperty.call(flightImageRegionsPx, cameraId);
+      markFlightButton.textContent = hasFlightReview && flightImageRegionsPx[cameraId]
+        ? "Change flight region"
+        : "Flight visible — drag a box around it";
+      markFlightHiddenButton.textContent =
+        hasFlightReview && flightImageRegionsPx[cameraId] === null
+          ? "Keep flight marked not visible"
+          : "Flight not visible";
       updateSaveReadiness();
     }
 
     function updateSaveReadiness() {
-      const allViewsReviewed = Object.keys(viewVisibility).length === cameraIds.length;
-      saveButton.disabled = !selectedBoardPoint || !allViewsReviewed;
+      const allTipsReviewed = cameraIds.every(id =>
+        Object.prototype.hasOwnProperty.call(viewVisibility, String(id))
+      );
+      const allFlightsReviewed = cameraIds.every(id =>
+        viewVisibility[String(id)] !== true
+        || Object.prototype.hasOwnProperty.call(flightImageRegionsPx, String(id))
+      );
+      saveButton.disabled = !selectedBoardPoint || !allTipsReviewed || !allFlightsReviewed;
     }
 
-    function markCurrentView(visible) {
-      viewVisibility[cameraSelect.value] = visible;
-      const nextCamera = cameraIds.find(id => viewVisibility[String(id)] === undefined);
+    function updateFlightMarker() {
+      const region = flightAnnotationMode && draftFlightRegion
+        ? draftFlightRegion
+        : flightImageRegionsPx[String(cameraSelect.value)];
+      if (!region || !image.naturalWidth || !image.naturalHeight) {
+        flightMarker.hidden = true;
+        return;
+      }
+      flightMarker.hidden = false;
+      flightMarker.style.left = `${region.x / image.naturalWidth * 100}%`;
+      flightMarker.style.top = `${region.y / image.naturalHeight * 100}%`;
+      flightMarker.style.width = `${region.width / image.naturalWidth * 100}%`;
+      flightMarker.style.height = `${region.height / image.naturalHeight * 100}%`;
+    }
+
+    function advanceCameraReview() {
+      const nextCamera = cameraIds.find(id =>
+        !Object.prototype.hasOwnProperty.call(viewVisibility, String(id))
+      );
       if (nextCamera !== undefined) {
         cameraSelect.value = String(nextCamera);
         refreshSnapshot();
       } else {
         renderVisibilityStatus();
       }
+    }
+
+    function markCurrentView(visible) {
+      viewVisibility[cameraSelect.value] = visible;
+      if (visible) {
+        renderVisibilityStatus();
+      } else {
+        advanceCameraReview();
+      }
+    }
+
+    function markFlightNotVisible() {
+      flightImageRegionsPx[flightAnnotationCameraId ?? cameraSelect.value] = null;
+      flightAnnotationMode = false;
+      flightAnnotationCameraId = null;
+      draftFlightRegion = null;
+      flightDragStart = null;
+      flightPointerId = null;
+      cameraSelect.disabled = false;
+      image.classList.remove("marking-flight");
+      advanceCameraReview();
+    }
+
+    let draftFlightRegion = null;
+
+    function imagePointFromEvent(event) {
+      const bounds = image.getBoundingClientRect();
+      if (!bounds.width || !bounds.height || !image.naturalWidth || !image.naturalHeight) {
+        return null;
+      }
+      return {
+        x: Math.max(0, Math.min(
+          image.naturalWidth,
+          (event.clientX - bounds.left) * image.naturalWidth / bounds.width
+        )),
+        y: Math.max(0, Math.min(
+          image.naturalHeight,
+          (event.clientY - bounds.top) * image.naturalHeight / bounds.height
+        ))
+      };
+    }
+
+    function startFlightRegion(event) {
+      if (!awaitingImpact || !flightAnnotationMode) return;
+      const point = imagePointFromEvent(event);
+      if (!point) {
+        setMessage("The camera image is not ready for annotation.", true);
+        return;
+      }
+      event.preventDefault();
+      flightPointerId = event.pointerId;
+      flightDragStart = point;
+      draftFlightRegion = { x: point.x, y: point.y, width: 0, height: 0 };
+      image.setPointerCapture(event.pointerId);
+      updateFlightMarker();
+    }
+
+    function updateFlightRegion(event) {
+      if (
+        !flightAnnotationMode
+        || flightPointerId !== event.pointerId
+        || !flightDragStart
+      ) return;
+      const point = imagePointFromEvent(event);
+      if (!point) return;
+      draftFlightRegion = {
+        x: Math.min(flightDragStart.x, point.x),
+        y: Math.min(flightDragStart.y, point.y),
+        width: Math.abs(point.x - flightDragStart.x),
+        height: Math.abs(point.y - flightDragStart.y)
+      };
+      updateFlightMarker();
+    }
+
+    function finishFlightRegion(event) {
+      updateFlightRegion(event);
+      if (!draftFlightRegion || flightPointerId !== event.pointerId) return;
+      if (draftFlightRegion.width < 12 || draftFlightRegion.height < 12) {
+        draftFlightRegion = null;
+        flightDragStart = null;
+        flightPointerId = null;
+        updateFlightMarker();
+        setMessage("Drag a box at least 12 by 12 pixels around the full flight.", true);
+        return;
+      }
+      const cameraId = flightAnnotationCameraId;
+      if (cameraId === null) return;
+      flightImageRegionsPx[cameraId] = draftFlightRegion;
+      flightAnnotationMode = false;
+      flightAnnotationCameraId = null;
+      draftFlightRegion = null;
+      flightDragStart = null;
+      flightPointerId = null;
+      cameraSelect.disabled = false;
+      image.classList.remove("marking-flight");
+      updateFlightMarker();
+      setMessage(`Flight region marked in camera ${cameraId}.`);
+      advanceCameraReview();
     }
 
     function boardSvgElement(name, attributes = {}) {
@@ -162,7 +334,14 @@
     function drawBoard() {
       board.replaceChildren();
       board.append(boardSvgElement("circle", {
+        cx: 0, cy: 0, r: 190, fill: "#302b20", stroke: "none"
+      }));
+      board.append(boardSvgElement("circle", {
         cx: 0, cy: 0, r: 170, fill: "#14202a", stroke: "#d4dde5", "stroke-width": 1.5
+      }));
+      board.append(boardSvgElement("circle", {
+        cx: 0, cy: 0, r: 190, fill: "none", stroke: "#c99d55",
+        "stroke-width": 1, "stroke-dasharray": "3 3"
       }));
       for (const radius of [6.35, 15.9, 99, 107, 162, 170]) {
         board.append(boardSvgElement("circle", {
@@ -195,7 +374,7 @@
         board.append(label);
       });
       board.append(boardSvgElement("circle", {
-        cx: 0, cy: 0, r: 170, fill: "transparent", stroke: "none",
+        cx: 0, cy: 0, r: 190, fill: "transparent", stroke: "none",
         "pointer-events": "all"
       }));
       if (selectedBoardPoint) {
@@ -203,7 +382,9 @@
           cx: selectedBoardPoint.x,
           cy: -selectedBoardPoint.y,
           r: 4.5,
-          fill: "#ff5252",
+          fill: selectedIsMiss
+            ? "#ffc45c"
+            : selectedPointSource === "model_confirmed" ? "#4ebdff" : "#ff5252",
           stroke: "#ffffff",
           "stroke-width": 1.3,
           "pointer-events": "none"
@@ -261,8 +442,29 @@
     });
 
     cameraSelect.addEventListener("change", refreshSnapshot);
+    image.addEventListener("load", updateFlightMarker);
+    image.addEventListener("pointerdown", startFlightRegion);
+    image.addEventListener("pointermove", updateFlightRegion);
+    image.addEventListener("pointerup", finishFlightRegion);
+    image.addEventListener("pointercancel", () => {
+      draftFlightRegion = null;
+      flightDragStart = null;
+      flightPointerId = null;
+      updateFlightMarker();
+    });
     markVisibleButton.addEventListener("click", () => markCurrentView(true));
     markOccludedButton.addEventListener("click", () => markCurrentView(false));
+    markFlightButton.addEventListener("click", () => {
+      flightAnnotationMode = true;
+      flightAnnotationCameraId = cameraSelect.value;
+      draftFlightRegion = null;
+      flightDragStart = null;
+      flightPointerId = null;
+      cameraSelect.disabled = true;
+      image.classList.add("marking-flight");
+      renderVisibilityStatus();
+    });
+    markFlightHiddenButton.addEventListener("click", markFlightNotVisible);
 
     addButton.addEventListener("click", () => {
       addButton.hidden = true;
@@ -306,16 +508,48 @@
         const result = await readResponse(await fetch(`/test-fixtures/${fixtureName}/capture`, { method: "POST" }));
         snapshotUrls = result.snapshotUrls;
         awaitingImpact = true;
-        selectedBoardPoint = null;
+        const suggestion = result.positionSuggestion;
+        selectedBoardPoint = suggestion?.boardPointMm ?? null;
+        selectedPointSource = selectedBoardPoint ? "model_confirmed" : "manual_board";
+        selectedIsMiss = selectedBoardPoint !== null
+          && Math.hypot(selectedBoardPoint.x, selectedBoardPoint.y) > 170;
         viewVisibility = {};
+        flightImageRegionsPx = {};
+        flightAnnotationMode = false;
+        flightAnnotationCameraId = null;
+        draftFlightRegion = null;
+        flightDragStart = null;
+        flightPointerId = null;
+        cameraSelect.disabled = false;
+        image.classList.remove("marking-flight");
+        updateFlightMarker();
         boardCoordinate.textContent = "";
+        const suggestionStatus = document.getElementById("position-suggestion");
+        suggestionStatus.textContent = selectedBoardPoint
+          ? `Prototype estimate (${suggestion.status}) from ${suggestion.source === "camera_fusion" ? "agreeing cameras" : `camera ${suggestion.selectedCameraId}`}: ${suggestion.detail} ${suggestion.scoreMeaning}. Click the diagram to override it.`
+          : `No position was auto-filled (${suggestion?.status ?? "model unavailable"}): ${suggestion?.detail ?? "Select the dart position manually."}`;
+        if (selectedBoardPoint) {
+          const label = selectedIsMiss ? "Suggested miss" : "Suggested scoring-surface point";
+          boardCoordinate.textContent =
+            `${label}: X ${selectedBoardPoint.x.toFixed(1)} mm, Y ${selectedBoardPoint.y.toFixed(1)} mm`;
+        } else {
+          boardCoordinate.textContent = "No automatic position; click the dart's physical impact point.";
+        }
         boardPanel.hidden = false;
         visibilityPanel.hidden = false;
         drawBoard();
         captureButton.hidden = true;
-        document.getElementById("step").textContent = `Dart ${result.dartIndex} captured. Select its location on the board.`;
-        document.getElementById("hint").textContent = "Review all three views as visible or occluded/unclear, then click the physical impact point on the board.";
+        document.getElementById("step").textContent = selectedBoardPoint
+          ? `Dart ${result.dartIndex} captured. Confirm or correct the suggested position.`
+          : `Dart ${result.dartIndex} captured. Select its location on the board.`;
+        document.getElementById("hint").textContent = selectedBoardPoint
+          ? "Check the suggested marker against the camera images. Confirm it with the button or click the true impact point to replace it."
+          : "Review all views, then click the physical impact point on the board.";
         saveButton.hidden = false;
+        saveButton.textContent = selectedBoardPoint
+          ? selectedIsMiss ? "Confirm model miss estimate" : "Confirm model estimate"
+          : "Save board location";
+        updateSaveReadiness();
         refreshSnapshot();
         setMessage(`Captured all cameras; changed-region counts: ${Object.entries(result.changedRegionCounts).map(([id, count]) => `C${id}: ${count}`).join(", ")}.`);
       } catch (error) {
@@ -331,16 +565,24 @@
       if (!transform) return;
       const svgPoint = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
       const radius = Math.hypot(svgPoint.x, svgPoint.y);
-      if (radius > 170) {
-        setMessage("Select a point inside the outer double wire.", true);
+      if (radius > 190) {
+        setMessage("Select a point on the board or within 20 mm outside the double wire.", true);
         return;
       }
       selectedBoardPoint = { x: svgPoint.x, y: -svgPoint.y };
+      selectedIsMiss = radius > 170;
+      selectedPointSource = "manual_board";
+      const label = selectedIsMiss ? "Miss outside scoring surface" : "Scoring surface";
       boardCoordinate.textContent =
-        `Selected X ${selectedBoardPoint.x.toFixed(1)} mm, Y ${selectedBoardPoint.y.toFixed(1)} mm`;
+        `${label}: X ${selectedBoardPoint.x.toFixed(1)} mm, Y ${selectedBoardPoint.y.toFixed(1)} mm`;
+      document.getElementById("position-suggestion").textContent =
+        "Manual position selected. Save this coordinate to override the model estimate.";
       drawBoard();
       updateSaveReadiness();
-      setMessage("Board location selected. Save it to finish this dart label.");
+      saveButton.textContent = selectedIsMiss ? "Save manual miss position" : "Save manual position";
+      setMessage(selectedIsMiss
+        ? "Marked as a miss. Save the outside-board coordinate to finish this dart label."
+        : "Board location selected. Save it to finish this dart label.");
     });
 
     saveButton.addEventListener("click", async () => {
@@ -352,26 +594,30 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             targetBoardMm: selectedBoardPoint,
-            viewVisibility
+            viewVisibility,
+            flightImageRegionsPx,
+            labelSource: selectedPointSource
           })
         }));
         dartCount = result.dartIndex;
         snapshotUrls = result.snapshotUrls;
         awaitingImpact = false;
         selectedBoardPoint = null;
+        selectedIsMiss = false;
+        selectedPointSource = "manual_board";
         boardPanel.hidden = true;
         visibilityPanel.hidden = true;
         drawBoard();
         saveButton.hidden = true;
         refreshSnapshot();
         document.getElementById("step").textContent =
-          `Saved dart ${dartCount}: (${result.targetBoardMm.x.toFixed(1)}, ${result.targetBoardMm.y.toFixed(1)}) mm. Add another?`;
+          `Saved ${result.isMiss ? "miss" : "dart"} ${dartCount}: (${result.targetBoardMm.x.toFixed(1)}, ${result.targetBoardMm.y.toFixed(1)}) mm. Add another?`;
         document.getElementById("hint").textContent = "The next before-image will include this dart, so you do not need to remove it.";
         addButton.hidden = !result.canAddAnother;
         negativeButton.hidden = false;
         finishButton.hidden = false;
         setMessage(result.canAddAnother
-          ? "Impact label saved. You can add another dart or finish."
+          ? `${result.isMiss ? "Miss" : "Dart"} label saved. You can add another dart or finish.`
           : "Three darts recorded. Finish the fixture.");
       } catch (error) {
         saveButton.disabled = false;
@@ -404,17 +650,30 @@
       cameraIds = [];
       snapshotUrls = {};
       selectedBoardPoint = null;
+      selectedIsMiss = false;
+      selectedPointSource = "manual_board";
       viewVisibility = {};
+      flightImageRegionsPx = {};
       dartCount = 0;
       awaitingImpact = false;
+      flightAnnotationMode = false;
+      flightAnnotationCameraId = null;
+      draftFlightRegion = null;
+      flightDragStart = null;
+      flightPointerId = null;
+      cameraSelect.disabled = false;
       cameraSelect.replaceChildren();
       image.removeAttribute("src");
+      image.classList.remove("marking-flight");
+      updateFlightMarker();
       boardCoordinate.textContent = "";
+      document.getElementById("position-suggestion").textContent = "";
       boardPanel.hidden = true;
       visibilityPanel.hidden = true;
       drawBoard();
       saveButton.hidden = true;
       saveButton.disabled = true;
+      saveButton.textContent = "Save board location";
       addButton.hidden = true;
       negativeButton.hidden = true;
       captureButton.hidden = true;

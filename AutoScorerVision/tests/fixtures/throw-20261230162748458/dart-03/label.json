@@ -1,0 +1,143 @@
+{
+  "dartIndex": 3,
+  "targetBoardMm": {
+    "x": 10.706317061038817,
+    "y": 99.0030554963405
+  },
+  "isMiss": false,
+  "labelSource": "manual_board",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-03/before/camera-1.jpg",
+      "afterImage": "dart-03/after/camera-1.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          397,
+          472,
+          31,
+          90
+        ],
+        [
+          379,
+          565,
+          30,
+          74
+        ],
+        [
+          371,
+          640,
+          22,
+          50
+        ],
+        [
+          284,
+          664,
+          14,
+          9
+        ],
+        [
+          424,
+          438,
+          9,
+          12
+        ],
+        [
+          269,
+          682,
+          11,
+          7
+        ]
+      ]
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "dart-03/before/camera-0.jpg",
+      "afterImage": "dart-03/after/camera-0.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          784,
+          564,
+          15,
+          66
+        ],
+        [
+          783,
+          516,
+          11,
+          38
+        ],
+        [
+          789,
+          634,
+          10,
+          14
+        ]
+      ]
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-03/before/camera-3.jpg",
+      "afterImage": "dart-03/after/camera-3.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          833,
+          538,
+          21,
+          63
+        ],
+        [
+          808,
+          428,
+          17,
+          58
+        ],
+        [
+          991,
+          675,
+          30,
+          45
+        ],
+        [
+          863,
+          678,
+          16,
+          42
+        ],
+        [
+          822,
+          498,
+          11,
+          24
+        ],
+        [
+          977,
+          678,
+          20,
+          23
+        ],
+        [
+          864,
+          660,
+          17,
+          8
+        ],
+        [
+          985,
+          698,
+          13,
+          22
+        ],
+        [
+          856,
+          641,
+          10,
+          6
+        ]
+      ]
+    }
+  ]
+}

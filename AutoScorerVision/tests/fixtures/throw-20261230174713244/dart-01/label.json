@@ -1,0 +1,130 @@
+{
+  "dartIndex": 1,
+  "targetBoardMm": {
+    "x": -26.928898502729435,
+    "y": 64.49682423567319
+  },
+  "isMiss": false,
+  "labelSource": "model_confirmed",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-01/before/camera-1.jpg",
+      "afterImage": "dart-01/after/camera-1.jpg",
+      "tipVisible": true,
+      "flightVisible": false,
+      "changeRegions": [
+        [
+          391,
+          579,
+          31,
+          53
+        ],
+        [
+          415,
+          524,
+          24,
+          50
+        ],
+        [
+          377,
+          635,
+          26,
+          40
+        ],
+        [
+          359,
+          709,
+          15,
+          11
+        ],
+        [
+          439,
+          504,
+          7,
+          17
+        ]
+      ]
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "dart-01/before/camera-0.jpg",
+      "afterImage": "dart-01/after/camera-0.jpg",
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImagePointPx": {
+        "x": 843.1195319628576,
+        "y": 692.2085977384418
+      },
+      "changeRegions": [
+        [
+          821,
+          578,
+          19,
+          44
+        ],
+        [
+          813,
+          507,
+          15,
+          38
+        ],
+        [
+          818,
+          550,
+          16,
+          24
+        ],
+        [
+          824,
+          698,
+          17,
+          22
+        ],
+        [
+          852,
+          698,
+          20,
+          22
+        ],
+        [
+          809,
+          472,
+          8,
+          23
+        ]
+      ]
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-01/before/camera-3.jpg",
+      "afterImage": "dart-01/after/camera-3.jpg",
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImagePointPx": {
+        "x": 768.3709945789276,
+        "y": 676.8185505033637
+      },
+      "changeRegions": [
+        [
+          685,
+          427,
+          87,
+          231
+        ],
+        [
+          755,
+          680,
+          79,
+          40
+        ],
+        [
+          758,
+          663,
+          14,
+          12
+        ]
+      ]
+    }
+  ]
+}

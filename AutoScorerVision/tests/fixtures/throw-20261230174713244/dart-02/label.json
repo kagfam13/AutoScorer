@@ -1,0 +1,120 @@
+{
+  "dartIndex": 2,
+  "targetBoardMm": {
+    "x": 33.18806453257815,
+    "y": -56.515338778409415
+  },
+  "isMiss": false,
+  "labelSource": "model_confirmed",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-02/before/camera-1.jpg",
+      "afterImage": "dart-02/after/camera-1.jpg",
+      "tipVisible": true,
+      "flightVisible": false,
+      "changeRegions": [
+        [
+          736,
+          622,
+          15,
+          50
+        ],
+        [
+          737,
+          568,
+          14,
+          50
+        ],
+        [
+          735,
+          674,
+          17,
+          23
+        ],
+        [
+          741,
+          706,
+          10,
+          6
+        ]
+      ]
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "dart-02/before/camera-0.jpg",
+      "afterImage": "dart-02/after/camera-0.jpg",
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImagePointPx": {
+        "x": 544.1253824271375,
+        "y": 665.8256596211652
+      },
+      "changeRegions": [
+        [
+          552,
+          671,
+          35,
+          49
+        ],
+        [
+          500,
+          674,
+          33,
+          46
+        ],
+        [
+          531,
+          505,
+          15,
+          33
+        ],
+        [
+          533,
+          680,
+          18,
+          40
+        ],
+        [
+          531,
+          454,
+          13,
+          24
+        ],
+        [
+          532,
+          548,
+          14,
+          28
+        ],
+        [
+          533,
+          481,
+          12,
+          19
+        ],
+        [
+          533,
+          579,
+          12,
+          5
+        ]
+      ]
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-02/before/camera-3.jpg",
+      "afterImage": "dart-02/after/camera-3.jpg",
+      "tipVisible": true,
+      "flightVisible": false,
+      "changeRegions": [
+        [
+          592,
+          599,
+          38,
+          109
+        ]
+      ]
+    }
+  ]
+}

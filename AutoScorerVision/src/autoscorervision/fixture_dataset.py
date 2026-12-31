@@ -13,10 +13,12 @@ import cv2
 class FixtureDatasetReport:
     fixture_count: int = 0
     dart_count: int = 0
+    miss_dart_count: int = 0
     camera_views: Counter[int] = field(default_factory=Counter)
     visible_camera_views: Counter[int] = field(default_factory=Counter)
     occluded_camera_views: Counter[int] = field(default_factory=Counter)
     unreviewed_camera_views: Counter[int] = field(default_factory=Counter)
+    flight_negative_camera_views: Counter[int] = field(default_factory=Counter)
     negative_transition_count: int = 0
     negative_camera_views: Counter[int] = field(default_factory=Counter)
     legacy_fixture_count: int = 0
@@ -48,6 +50,7 @@ def inspect_fixture_dataset(root: Path) -> FixtureDatasetReport:
 
         report.fixture_count += 1
         cameras = manifest.get("cameras")
+        camera_data: dict[int, dict[str, object]] = {}
         if not isinstance(cameras, list):
             report.issues.append(f"{manifest_path}: cameras must be a list")
             cameras = []
@@ -61,6 +64,7 @@ def inspect_fixture_dataset(root: Path) -> FixtureDatasetReport:
                 report.issues.append(f"{manifest_path}: camera ID must be an integer")
                 continue
             camera_ids.add(camera_id)
+            camera_data[camera_id] = camera
 
         empty_images = manifest.get("emptyBoardImages")
         if not isinstance(empty_images, dict):
@@ -79,15 +83,35 @@ def inspect_fixture_dataset(root: Path) -> FixtureDatasetReport:
                 report.issues.append(f"{manifest_path}: dart entry must be an object")
                 continue
             target = dart.get("targetBoardMm")
-            if not isinstance(target, dict) or not all(
+            valid_target = isinstance(target, dict) and all(
                 isinstance(target.get(axis), (int, float))
                 and not isinstance(target.get(axis), bool)
                 and math.isfinite(target[axis])
                 for axis in ("x", "y")
-            ):
+            )
+            if not valid_target:
                 report.issues.append(f"{manifest_path}: dart has no numeric board-coordinate label")
+            is_miss = dart.get("isMiss")
+            if is_miss is not None and type(is_miss) is not bool:
+                report.issues.append(f"{manifest_path}: isMiss must be true or false")
+            derived_miss = (
+                valid_target and math.hypot(target["x"], target["y"]) > 170
+            )
+            if (
+                valid_target
+                and type(is_miss) is bool
+                and is_miss != derived_miss
+            ):
+                report.issues.append(
+                    f"{manifest_path}: isMiss does not match the board coordinate"
+                )
+            if is_miss is True or (is_miss is None and derived_miss):
+                report.miss_dart_count += 1
             labeled_camera_id = dart.get("labeledCameraId")
-            if dart.get("labelSource") != "manual_board" and (
+            label_source = dart.get("labelSource")
+            if label_source not in (None, "manual_board", "model_confirmed", "camera_projection"):
+                report.issues.append(f"{manifest_path}: unsupported dart label source")
+            if label_source in (None, "camera_projection") and (
                 not isinstance(labeled_camera_id, int)
                 or isinstance(labeled_camera_id, bool)
                 or labeled_camera_id not in camera_ids
@@ -106,6 +130,64 @@ def inspect_fixture_dataset(root: Path) -> FixtureDatasetReport:
                 if "tipVisible" in view and type(view["tipVisible"]) is not bool:
                     report.issues.append(
                         f"{manifest_path}: tipVisible must be true or false"
+                    )
+                if "flightVisible" in view:
+                    flight_visible = view["flightVisible"]
+                    if type(flight_visible) is not bool:
+                        report.issues.append(
+                            f"{manifest_path}: flightVisible must be true or false"
+                        )
+                    elif flight_visible:
+                        if view.get("tipVisible") is not True:
+                            report.issues.append(
+                                f"{manifest_path}: flight annotation requires a visible dart tip"
+                            )
+                        point = view.get("flightImagePointPx")
+                        region = view.get("flightImageRegionPx")
+                        camera = camera_data.get(camera_id)
+                        valid_point = (
+                            point is not None
+                            and _is_image_point(point, camera)
+                        )
+                        valid_region = (
+                            region is not None
+                            and _is_image_region(region, camera)
+                        )
+                        if point is not None and not valid_point:
+                            report.issues.append(
+                                f"{manifest_path}: flightImagePointPx must be inside its camera image"
+                            )
+                        if region is not None and not valid_region:
+                            report.issues.append(
+                                f"{manifest_path}: flightImageRegionPx must be inside its camera image"
+                            )
+                        if not valid_point and not valid_region:
+                            report.issues.append(
+                                f"{manifest_path}: visible flight requires an in-image point or region"
+                            )
+                        elif isinstance(camera_id, int) and not isinstance(camera_id, bool):
+                            report.flight_negative_camera_views[camera_id] += 1
+                        if valid_point and valid_region:
+                            center_x = region["x"] + region["width"] / 2
+                            center_y = region["y"] + region["height"] / 2
+                            if (
+                                abs(point["x"] - center_x) > 1
+                                or abs(point["y"] - center_y) > 1
+                            ):
+                                report.issues.append(
+                                    f"{manifest_path}: flight point must match the flight-region center"
+                                )
+                    elif "flightImagePointPx" in view:
+                        report.issues.append(
+                            f"{manifest_path}: flight point or region requires flightVisible true"
+                        )
+                    elif "flightImageRegionPx" in view:
+                        report.issues.append(
+                            f"{manifest_path}: flight point or region requires flightVisible true"
+                        )
+                elif "flightImagePointPx" in view or "flightImageRegionPx" in view:
+                    report.issues.append(
+                        f"{manifest_path}: flight point or region requires flightVisible true"
                     )
                 if not isinstance(camera_id, int) or isinstance(camera_id, bool) or camera_id not in camera_ids:
                     report.issues.append(
@@ -210,6 +292,53 @@ def _check_image(
     return image_path
 
 
+def _is_image_point(point: object, camera: dict[str, object] | None) -> bool:
+    if not isinstance(point, dict) or camera is None:
+        return False
+    x, y = point.get("x"), point.get("y")
+    width, height = camera.get("imageWidth"), camera.get("imageHeight")
+    return (
+        isinstance(x, (int, float))
+        and not isinstance(x, bool)
+        and math.isfinite(x)
+        and isinstance(y, (int, float))
+        and not isinstance(y, bool)
+        and math.isfinite(y)
+        and isinstance(width, int)
+        and width > 0
+        and isinstance(height, int)
+        and height > 0
+        and 0 <= x < width
+        and 0 <= y < height
+    )
+
+
+def _is_image_region(region: object, camera: dict[str, object] | None) -> bool:
+    if not isinstance(region, dict) or camera is None:
+        return False
+    x, y = region.get("x"), region.get("y")
+    width, height = region.get("width"), region.get("height")
+    image_width, image_height = camera.get("imageWidth"), camera.get("imageHeight")
+    return (
+        all(
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            for value in (x, y, width, height)
+        )
+        and isinstance(image_width, int)
+        and image_width > 0
+        and isinstance(image_height, int)
+        and image_height > 0
+        and width > 0
+        and height > 0
+        and 0 <= x < image_width
+        and 0 <= y < image_height
+        and x + width <= image_width
+        and y + height <= image_height
+    )
+
+
 def main() -> int:
     default_root = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
     parser = ArgumentParser(description="Summarize and validate recorded dart fixtures.")
@@ -224,11 +353,15 @@ def main() -> int:
         result["visible_camera_views"] = dict(report.visible_camera_views)
         result["occluded_camera_views"] = dict(report.occluded_camera_views)
         result["unreviewed_camera_views"] = dict(report.unreviewed_camera_views)
+        result["flight_negative_camera_views"] = dict(
+            report.flight_negative_camera_views
+        )
         result["negative_camera_views"] = dict(report.negative_camera_views)
         print(json.dumps(result, indent=2))
     else:
         print(f"Guided fixtures: {report.fixture_count}")
         print(f"Labeled dart throws: {report.dart_count}")
+        print(f"Missed darts: {report.miss_dart_count}")
         views = ", ".join(
             f"camera {camera_id}: {count}"
             for camera_id, count in sorted(report.camera_views.items())
@@ -249,6 +382,13 @@ def main() -> int:
         print(f"Tips visible: {visible}")
         print(f"Tips occluded/unclear: {occluded}")
         print(f"Visibility unreviewed: {unreviewed}")
+        flight_views = ", ".join(
+            f"camera {camera_id}: {count}"
+            for camera_id, count in sorted(
+                report.flight_negative_camera_views.items()
+            )
+        ) or "none"
+        print(f"Flight hard-negative labels: {flight_views}")
         negative_views = ", ".join(
             f"camera {camera_id}: {count}"
             for camera_id, count in sorted(report.negative_camera_views.items())

@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from autoscorervision.fixtures import FixtureRecorder
+from autoscorervision.tip_model import TipModelCandidate
 
 
 class FakeCalibration:
@@ -143,9 +144,18 @@ class FixtureRecorderTests(unittest.TestCase):
             self.recorder.label_board("board-label", -3.5, 51.8, {1: True})
 
         visibility = {1: True, 2: False, 3: True}
+        with self.assertRaisesRegex(ValueError, "Review the flight"):
+            self.recorder.label_board(
+                "board-label",
+                -3.5,
+                51.8,
+                visibility,
+                flight_image_points={1: {"x": 12.5, "y": 13.5}},
+            )
         result = self.recorder.label_board("board-label", -3.5, 51.8, visibility)
 
         self.assertEqual(result["targetBoardMm"], {"x": -3.5, "y": 51.8})
+        self.assertFalse(result["isMiss"])
         fixture = self.recorder.finish("board-label")
         manifest = json.loads(Path(fixture["manifestPath"]).read_text(encoding="utf-8"))
         dart = manifest["darts"][0]
@@ -156,27 +166,185 @@ class FixtureRecorderTests(unittest.TestCase):
             visibility,
         )
 
-    def test_board_label_rejects_points_outside_scoring_surface(self) -> None:
+    def test_board_label_saves_flight_points_for_visible_tip_views(self) -> None:
         self.recorder.start(
-            name="outside-board",
+            name="flight-label",
             description="",
             maximum_tip_error_mm=25,
             camera_ids=self.camera_ids,
             frames=self.empty_frames,
             calibrations=self.calibrations,
         )
-        self.recorder.capture("outside-board", self._frame_with_darts(1))
+        self.recorder.capture("flight-label", self._frame_with_darts(1))
+        self.recorder.label_board(
+            "flight-label",
+            -3.5,
+            51.8,
+            {1: True, 2: False, 3: True},
+            flight_image_points={
+                1: {"x": 12.5, "y": 13.5},
+                3: None,
+            },
+        )
+
+        finished = self.recorder.finish("flight-label")
+        manifest = json.loads(Path(finished["manifestPath"]).read_text(encoding="utf-8"))
+        views = {view["cameraId"]: view for view in manifest["darts"][0]["views"]}
+
+        self.assertTrue(views[1]["flightVisible"])
+        self.assertEqual(
+            views[1]["flightImagePointPx"],
+            {"x": 12.5, "y": 13.5},
+        )
+        self.assertNotIn("flightVisible", views[2])
+        self.assertFalse(views[3]["flightVisible"])
+        self.assertNotIn("flightImagePointPx", views[3])
+
+    def test_board_label_rejects_out_of_image_flight_point(self) -> None:
+        self.recorder.start(
+            name="bad-flight-label",
+            description="",
+            maximum_tip_error_mm=25,
+            camera_ids=self.camera_ids,
+            frames=self.empty_frames,
+            calibrations=self.calibrations,
+        )
+        self.recorder.capture("bad-flight-label", self._frame_with_darts(1))
+
+        with self.assertRaisesRegex(ValueError, "within its image"):
+            self.recorder.label_board(
+                "bad-flight-label",
+                -3.5,
+                51.8,
+                {1: True, 2: False, 3: False},
+                flight_image_points={1: {"x": 80, "y": 20}},
+            )
+
+    def test_board_label_saves_flight_region_and_derived_center(self) -> None:
+        self.recorder.start(
+            name="flight-region",
+            description="",
+            maximum_tip_error_mm=25,
+            camera_ids=self.camera_ids,
+            frames=self.empty_frames,
+            calibrations=self.calibrations,
+        )
+        self.recorder.capture("flight-region", self._frame_with_darts(1))
+        region = {"x": 10, "y": 12, "width": 20, "height": 30}
+        self.recorder.label_board(
+            "flight-region",
+            -3.5,
+            51.8,
+            {1: True, 2: False, 3: False},
+            flight_image_regions={1: region},
+        )
+
+        finished = self.recorder.finish("flight-region")
+        manifest = json.loads(Path(finished["manifestPath"]).read_text(encoding="utf-8"))
+        view = manifest["darts"][0]["views"][0]
+
+        self.assertTrue(view["flightVisible"])
+        self.assertEqual(view["flightImageRegionPx"], region)
+        self.assertEqual(view["flightImagePointPx"], {"x": 20.0, "y": 27.0})
+
+    def test_board_label_rejects_flight_region_outside_image(self) -> None:
+        self.recorder.start(
+            name="bad-flight-region",
+            description="",
+            maximum_tip_error_mm=25,
+            camera_ids=self.camera_ids,
+            frames=self.empty_frames,
+            calibrations=self.calibrations,
+        )
+        self.recorder.capture("bad-flight-region", self._frame_with_darts(1))
+
+        with self.assertRaisesRegex(ValueError, "Flight region.*within its image"):
+            self.recorder.label_board(
+                "bad-flight-region",
+                -3.5,
+                51.8,
+                {1: True, 2: False, 3: False},
+                flight_image_regions={
+                    1: {"x": 70, "y": 70, "width": 20, "height": 20}
+                },
+            )
+
+    def test_board_label_records_miss_just_outside_scoring_surface(self) -> None:
+        self.recorder.start(
+            name="near-miss",
+            description="",
+            maximum_tip_error_mm=25,
+            camera_ids=self.camera_ids,
+            frames=self.empty_frames,
+            calibrations=self.calibrations,
+        )
+        self.recorder.capture("near-miss", self._frame_with_darts(1))
 
         with self.assertRaisesRegex(ValueError, "scoring surface"):
-            self.recorder.label_board("outside-board", 0, 171, {1: True, 2: True, 3: True})
+            self.recorder.label_board("near-miss", 0, 191, {1: True, 2: True, 3: True})
 
         result = self.recorder.label_board(
-            "outside-board",
+            "near-miss",
             0,
-            100,
+            175,
             {1: True, 2: True, 3: True},
         )
-        self.assertEqual(result["targetBoardMm"], {"x": 0, "y": 100})
+        self.assertEqual(result["targetBoardMm"], {"x": 0, "y": 175})
+        self.assertTrue(result["isMiss"])
+
+        finished = self.recorder.finish("near-miss")
+        manifest = json.loads(Path(finished["manifestPath"]).read_text(encoding="utf-8"))
+        self.assertTrue(manifest["darts"][0]["isMiss"])
+
+    def test_suggests_fused_model_position_from_pending_throw(self) -> None:
+        self.recorder.start(
+            name="model-suggestion",
+            description="",
+            maximum_tip_error_mm=25,
+            camera_ids=self.camera_ids,
+            frames=self.empty_frames,
+            calibrations=self.calibrations,
+        )
+        self.recorder.capture("model-suggestion", self._frame_with_darts(1))
+
+        suggestion = self.recorder.suggest_position(
+            "model-suggestion",
+            lambda before, after: TipModelCandidate(15, 15, 0.75),
+        )
+
+        self.assertEqual(suggestion["status"], "agreement")
+        self.assertEqual(suggestion["source"], "camera_fusion")
+        self.assertEqual(suggestion["boardPointMm"], {"x": 15.0, "y": 15.0})
+        self.assertEqual(suggestion["cameraIds"], [1, 2, 3])
+
+    def test_suggestion_uses_highest_ranking_view_when_cameras_disagree(self) -> None:
+        self.recorder.start(
+            name="model-disagreement",
+            description="",
+            maximum_tip_error_mm=25,
+            camera_ids=self.camera_ids,
+            frames=self.empty_frames,
+            calibrations=self.calibrations,
+        )
+        self.recorder.capture("model-disagreement", self._frame_with_darts(1))
+        predictions = iter(
+            (
+                TipModelCandidate(10, 10, 0.5),
+                TipModelCandidate(40, 40, 0.9),
+                TipModelCandidate(70, 70, 0.7),
+            )
+        )
+
+        suggestion = self.recorder.suggest_position(
+            "model-disagreement",
+            lambda before, after: next(predictions),
+        )
+
+        self.assertEqual(suggestion["status"], "disagreement")
+        self.assertEqual(suggestion["source"], "single_camera_candidate")
+        self.assertEqual(suggestion["selectedCameraId"], 2)
+        self.assertEqual(suggestion["boardPointMm"], {"x": 40.0, "y": 40.0})
+        self.assertIn("disagree", suggestion["detail"])
 
     def test_records_no_dart_transition_as_a_negative_sample(self) -> None:
         self.recorder.start(

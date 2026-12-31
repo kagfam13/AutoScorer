@@ -267,6 +267,15 @@ class TestFixtureRoutesTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
 
+    def test_board_label_request_accepts_explicitly_unseen_flight(self) -> None:
+        payload = TestFixtureBoardLabelRequest(
+            targetBoardMm={"x": 0, "y": 50},
+            viewVisibility={"1": True},
+            flightImagePointsPx={"1": None},
+        )
+
+        self.assertEqual(payload.flightImagePointsPx, {1: None})
+
     def test_records_fixture_through_start_capture_label_and_finish_routes(self) -> None:
         started = self.routes["/test-fixtures/{fixture_name}"](
             "route-test",
@@ -292,12 +301,16 @@ class TestFixtureRoutesTests(unittest.TestCase):
         labeled = self.routes["/test-fixtures/{fixture_name}/label-board"](
             "route-test",
             TestFixtureBoardLabelRequest(
-                targetBoardMm={"x": 15, "y": 15},
+                targetBoardMm={"x": 0, "y": 175},
                 viewVisibility={"1": True},
+                flightImageRegionsPx={
+                    "1": {"x": 20, "y": 20, "width": 10, "height": 12}
+                },
             ),
             self.request,
         )
         self.assertEqual(labeled["dartIndex"], 1)
+        self.assertTrue(labeled["isMiss"])
         self.assertEqual(labeled["snapshotUrls"]["1"], "/test-fixtures/route-test/snapshots/latest/1")
 
         response = self.routes[
@@ -314,6 +327,51 @@ class TestFixtureRoutesTests(unittest.TestCase):
         self.assertTrue(Path(finished["manifestPath"]).is_file())
         manifest = json.loads(Path(finished["manifestPath"]).read_text(encoding="utf-8"))
         self.assertEqual(len(manifest["negativeTransitions"]), 1)
+        self.assertEqual(
+            manifest["darts"][0]["views"][0]["flightImagePointPx"],
+            {"x": 25.0, "y": 26.0},
+        )
+        self.assertEqual(
+            manifest["darts"][0]["views"][0]["flightImageRegionPx"],
+            {"x": 20.0, "y": 20.0, "width": 10.0, "height": 12.0},
+        )
+
+    def test_fixture_capture_returns_a_position_suggestion(self) -> None:
+        self.routes["/test-fixtures/{fixture_name}"](
+            "suggestion-test",
+            TestFixtureStartRequest(description="Model suggestion"),
+            self.request,
+        )
+        self.app.state.tip_model = SimpleNamespace(
+            predict=lambda before, after: TipModelCandidate(20, 20, 0.8)
+        )
+        self.camera.frame[10:20, 10:20] = 255
+
+        captured = self.routes["/test-fixtures/{fixture_name}/capture"](
+            "suggestion-test",
+            self.request,
+        )
+
+        suggestion = captured["positionSuggestion"]
+        self.assertEqual(suggestion["status"], "single_view")
+        self.assertEqual(suggestion["source"], "single_camera_candidate")
+        self.assertIsNotNone(suggestion["boardPointMm"])
+        labeled = self.routes["/test-fixtures/{fixture_name}/label-board"](
+            "suggestion-test",
+            TestFixtureBoardLabelRequest(
+                targetBoardMm=suggestion["boardPointMm"],
+                viewVisibility={"1": True},
+                labelSource="model_confirmed",
+            ),
+            self.request,
+        )
+        self.assertEqual(labeled["isMiss"], False)
+        finished = self.routes["/test-fixtures/{fixture_name}/finish"](
+            "suggestion-test",
+            self.request,
+        )
+        manifest = json.loads(Path(finished["manifestPath"]).read_text(encoding="utf-8"))
+        self.assertEqual(manifest["darts"][0]["labelSource"], "model_confirmed")
 
 
 if __name__ == "__main__":

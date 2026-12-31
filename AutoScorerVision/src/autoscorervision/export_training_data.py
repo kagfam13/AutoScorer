@@ -106,6 +106,11 @@ def export_training_data(
 
         for dart in manifest["darts"]:
             target = dart["targetBoardMm"]
+            label_source = dart.get("labelSource", "camera_projection")
+            is_miss = dart.get(
+                "isMiss",
+                math.hypot(target["x"], target["y"]) > 170,
+            )
             manually_labeled_camera = dart.get("labeledCameraId")
             for view in dart["views"]:
                 camera_id = view["cameraId"]
@@ -132,7 +137,11 @@ def export_training_data(
                     except (KeyError, np.linalg.LinAlgError, ValueError):
                         skipped_projection += 1
                         continue
-                    target_source = "board_homography_inverse"
+                    target_source = (
+                        "confirmed_model_board_estimate"
+                        if label_source == "model_confirmed"
+                        else "board_homography_inverse"
+                    )
                 else:
                     skipped_unreviewed += 1
                     continue
@@ -151,6 +160,18 @@ def export_training_data(
                         "targetBoardMm": target,
                         "targetImagePointPx": target_image_point,
                         "targetSource": target_source,
+                        "labelSource": label_source,
+                        "flightImagePointPx": (
+                            view.get("flightImagePointPx")
+                            if view.get("flightVisible") is True
+                            else None
+                        ),
+                        "flightImageRegionPx": (
+                            view.get("flightImageRegionPx")
+                            if view.get("flightVisible") is True
+                            else None
+                        ),
+                        "isMiss": is_miss,
                     }
                 )
 
@@ -230,6 +251,20 @@ def export_training_data(
             counts.get("dart_tip", 0)
             for counts in split_counts.values()
         ),
+        "flightNegativeViewCount": sum(
+            sample["flightImagePointPx"] is not None
+            or sample["flightImageRegionPx"] is not None
+            for samples in split_samples.values()
+            for sample in samples
+            if sample["eventType"] == "dart"
+        ),
+        "missDartCount": audit.miss_dart_count,
+        "missViewCount": sum(
+            sample["isMiss"]
+            for samples in split_samples.values()
+            for sample in samples
+            if sample["eventType"] == "dart"
+        ),
         "negativeViewCount": sum(
             counts.get("no_new_dart", 0)
             for counts in split_counts.values()
@@ -262,6 +297,8 @@ def main() -> int:
 
     print(f"Sessions: {summary['sessionCount']}")
     print(f"Positive camera views: {summary['positiveViewCount']}")
+    print(f"Flight hard-negative views: {summary['flightNegativeViewCount']}")
+    print(f"Missed dart views: {summary['missViewCount']}")
     print(f"No-dart camera views: {summary['negativeViewCount']}")
     print(f"Skipped occluded views: {summary['skippedOccludedViews']}")
     print(f"Skipped unreviewed views: {summary['skippedUnreviewedViews']}")

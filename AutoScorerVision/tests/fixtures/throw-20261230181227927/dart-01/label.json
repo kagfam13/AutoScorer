@@ -1,0 +1,122 @@
+{
+  "dartIndex": 1,
+  "targetBoardMm": {
+    "x": 30.633843978621485,
+    "y": 69.4257818652219
+  },
+  "isMiss": false,
+  "labelSource": "model_confirmed",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-01/before/camera-1.jpg",
+      "afterImage": "dart-01/after/camera-1.jpg",
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImagePointPx": {
+        "x": 363.84949814824756,
+        "y": 650.4356123860871
+      },
+      "changeRegions": [
+        [
+          230,
+          595,
+          180,
+          125
+        ],
+        [
+          412,
+          454,
+          113,
+          135
+        ],
+        [
+          304,
+          708,
+          21,
+          12
+        ]
+      ]
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "dart-01/before/camera-0.jpg",
+      "afterImage": "dart-01/after/camera-0.jpg",
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImagePointPx": {
+        "x": 792.5543449090226,
+        "y": 698.8043322677609
+      },
+      "changeRegions": [
+        [
+          742,
+          558,
+          31,
+          73
+        ],
+        [
+          797,
+          699,
+          34,
+          21
+        ],
+        [
+          726,
+          501,
+          21,
+          52
+        ],
+        [
+          781,
+          706,
+          11,
+          14
+        ]
+      ]
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-01/before/camera-3.jpg",
+      "afterImage": "dart-01/after/camera-3.jpg",
+      "tipVisible": true,
+      "flightVisible": true,
+      "flightImagePointPx": {
+        "x": 935.4559604959476,
+        "y": 663.6270814447254
+      },
+      "changeRegions": [
+        [
+          919,
+          654,
+          120,
+          66
+        ],
+        [
+          828,
+          538,
+          51,
+          55
+        ],
+        [
+          872,
+          590,
+          42,
+          44
+        ],
+        [
+          793,
+          501,
+          34,
+          35
+        ],
+        [
+          775,
+          477,
+          10,
+          9
+        ]
+      ]
+    }
+  ]
+}

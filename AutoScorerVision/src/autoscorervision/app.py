@@ -37,6 +37,13 @@ class PixelPoint(BaseModel):
     y: float = Field(ge=0)
 
 
+class PixelRegion(BaseModel):
+    x: float = Field(ge=0)
+    y: float = Field(ge=0)
+    width: float = Field(gt=0)
+    height: float = Field(gt=0)
+
+
 class CalibrationPoint(BaseModel):
     image: Point2D
     board: Point2D
@@ -67,6 +74,9 @@ class TestFixtureLabelRequest(BaseModel):
 class TestFixtureBoardLabelRequest(BaseModel):
     targetBoardMm: Point2D
     viewVisibility: dict[int, bool]
+    labelSource: Literal["manual_board", "model_confirmed"] = "manual_board"
+    flightImagePointsPx: dict[int, Point2D | None] | None = None
+    flightImageRegionsPx: dict[int, PixelRegion | None] | None = None
 
 
 class CameraPrediction(BaseModel):
@@ -525,6 +535,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail=str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
+        model = getattr(request.app.state, "tip_model", None)
+        result["positionSuggestion"] = (
+            request.app.state.fixture_recorder.suggest_position(
+                fixture_name,
+                None if model is None else model.predict,
+            )
+        )
         result["snapshotUrls"] = {
             str(camera_id): f"/test-fixtures/{fixture_name}/snapshots/latest/{camera_id}"
             for camera_id in camera_ids
@@ -639,6 +656,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 target.x,
                 target.y,
                 payload.viewVisibility,
+                payload.labelSource,
+                (
+                    None
+                    if payload.flightImagePointsPx is None
+                    else {
+                        camera_id: (
+                            None
+                            if point is None
+                            else {"x": point.x, "y": point.y}
+                        )
+                        for camera_id, point in payload.flightImagePointsPx.items()
+                    }
+                ),
+                (
+                    None
+                    if payload.flightImageRegionsPx is None
+                    else {
+                        camera_id: (
+                            None
+                            if region is None
+                            else {
+                                "x": region.x,
+                                "y": region.y,
+                                "width": region.width,
+                                "height": region.height,
+                            }
+                        )
+                        for camera_id, region in payload.flightImageRegionsPx.items()
+                    }
+                ),
             )
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error

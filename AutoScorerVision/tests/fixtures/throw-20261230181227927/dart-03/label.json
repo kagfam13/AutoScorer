@@ -1,0 +1,122 @@
+{
+  "dartIndex": 3,
+  "targetBoardMm": {
+    "x": 8.298354998161532,
+    "y": 39.55445042852963
+  },
+  "isMiss": false,
+  "labelSource": "model_confirmed",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-03/before/camera-1.jpg",
+      "afterImage": "dart-03/after/camera-1.jpg",
+      "tipVisible": true,
+      "flightVisible": false,
+      "changeRegions": [
+        [
+          507,
+          518,
+          35,
+          99
+        ],
+        [
+          493,
+          620,
+          25,
+          48
+        ],
+        [
+          487,
+          672,
+          17,
+          14
+        ],
+        [
+          484,
+          693,
+          14,
+          7
+        ],
+        [
+          479,
+          705,
+          7,
+          15
+        ],
+        [
+          537,
+          501,
+          10,
+          8
+        ]
+      ]
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "dart-03/before/camera-0.jpg",
+      "afterImage": "dart-03/after/camera-0.jpg",
+      "tipVisible": true,
+      "flightVisible": false,
+      "changeRegions": [
+        [
+          735,
+          588,
+          17,
+          35
+        ],
+        [
+          719,
+          477,
+          10,
+          37
+        ],
+        [
+          731,
+          561,
+          14,
+          20
+        ]
+      ]
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-03/before/camera-3.jpg",
+      "afterImage": "dart-03/after/camera-3.jpg",
+      "tipVisible": true,
+      "flightVisible": false,
+      "changeRegions": [
+        [
+          698,
+          510,
+          26,
+          84
+        ],
+        [
+          711,
+          597,
+          22,
+          40
+        ],
+        [
+          730,
+          710,
+          16,
+          10
+        ],
+        [
+          695,
+          487,
+          8,
+          19
+        ],
+        [
+          719,
+          640,
+          14,
+          11
+        ]
+      ]
+    }
+  ]
+}

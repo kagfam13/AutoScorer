@@ -19,6 +19,8 @@ from autoscorervision.tip_model import (
 
 
 _POSITIVE_JITTER = ((0, 0), (-4, 0), (4, 0), (0, -4), (0, 4))
+_MIN_FLIGHT_NEGATIVE_DISTANCE_PX = 68
+_FLIGHT_NEGATIVE_CENTERS_PER_VIEW = 5
 
 
 def _read_split(dataset_directory: Path, split: str) -> list[dict[str, object]]:
@@ -86,6 +88,82 @@ def _hard_negative_centers(
     return rng.sample(candidates, min(count, len(candidates)))
 
 
+def _flight_region_centers(
+    difference: np.ndarray,
+    target: tuple[int, int],
+    region_data: dict[str, object],
+    sample_id: object,
+) -> list[tuple[int, int]]:
+    x, y, width, height = (
+        region_data.get("x"),
+        region_data.get("y"),
+        region_data.get("width"),
+        region_data.get("height"),
+    )
+    if (
+        not all(
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            for value in (x, y, width, height)
+        )
+        or width <= 0
+        or height <= 0
+        or x < 0
+        or y < 0
+        or x + width > difference.shape[1]
+        or y + height > difference.shape[0]
+    ):
+        raise ValueError(f"Flight region is invalid: {sample_id}")
+
+    left, top = math.floor(x), math.floor(y)
+    right = math.ceil(x + width)
+    bottom = math.ceil(y + height)
+    region = difference[top:bottom, left:right]
+    local_y, local_x = np.nonzero(region)
+    points = sorted(
+        (int(px + left), int(py + top))
+        for px, py in zip(local_x, local_y, strict=True)
+        if max(abs(int(px + left) - target[0]), abs(int(py + top) - target[1]))
+        >= _MIN_FLIGHT_NEGATIVE_DISTANCE_PX
+    )
+    if not points:
+        raise ValueError(
+            f"Flight region has no changed pixels separated from the tip: {sample_id}"
+        )
+
+    center_x = x + width / 2
+    center_y = y + height / 2
+    first = min(
+        points,
+        key=lambda point: (
+            (point[0] - center_x) ** 2 + (point[1] - center_y) ** 2,
+            point[1],
+            point[0],
+        ),
+    )
+    selected = [first]
+    while len(selected) < min(
+        _FLIGHT_NEGATIVE_CENTERS_PER_VIEW,
+        len(points),
+    ):
+        remaining = [point for point in points if point not in selected]
+        next_point = max(
+            remaining,
+            key=lambda point: (
+                min(
+                    (point[0] - chosen[0]) ** 2
+                    + (point[1] - chosen[1]) ** 2
+                    for chosen in selected
+                ),
+                -point[1],
+                -point[0],
+            ),
+        )
+        selected.append(next_point)
+    return selected
+
+
 def _build_training_data(
     rows: list[dict[str, object]],
     fixture_root: Path,
@@ -95,7 +173,11 @@ def _build_training_data(
     rng = random.Random(seed)
     features: list[np.ndarray] = []
     labels: list[int] = []
-    counts = {"dart_tip": 0, "no_new_dart": 0}
+    counts = {
+        "dart_tip": 0,
+        "no_new_dart": 0,
+        "flight_hard_negative": 0,
+    }
 
     for row in rows:
         label = row["label"]
@@ -137,6 +219,66 @@ def _build_training_data(
                 )
                 labels.append(-1)
                 counts["no_new_dart"] += 1
+
+            flight_region = row.get("flightImageRegionPx")
+            flight_data = row.get("flightImagePointPx")
+            if flight_region is not None:
+                if not isinstance(flight_region, dict):
+                    raise ValueError(
+                        f"Flight region is invalid: {row['sampleId']}"
+                    )
+                flight_centers = _flight_region_centers(
+                    difference,
+                    target,
+                    flight_region,
+                    row["sampleId"],
+                )
+            elif flight_data is not None:
+                if not isinstance(flight_data, dict):
+                    raise ValueError(
+                        f"Flight point is invalid: {row['sampleId']}"
+                    )
+                flight_x_value, flight_y_value = (
+                    flight_data.get("x"),
+                    flight_data.get("y"),
+                )
+                if (
+                    not isinstance(flight_x_value, (int, float))
+                    or isinstance(flight_x_value, bool)
+                    or not math.isfinite(flight_x_value)
+                    or not isinstance(flight_y_value, (int, float))
+                    or isinstance(flight_y_value, bool)
+                    or not math.isfinite(flight_y_value)
+                ):
+                    raise ValueError(
+                        f"Flight point is invalid: {row['sampleId']}"
+                    )
+                flight_x = round(float(flight_x_value))
+                flight_y = round(float(flight_y_value))
+                if not (
+                    0 <= flight_x < difference.shape[1]
+                    and 0 <= flight_y < difference.shape[0]
+                ):
+                    raise ValueError(
+                        f"Flight point is outside its image: {row['sampleId']}"
+                    )
+                if max(
+                    abs(flight_x - target[0]),
+                    abs(flight_y - target[1]),
+                ) < _MIN_FLIGHT_NEGATIVE_DISTANCE_PX:
+                    raise ValueError(
+                        f"Flight point is too close to the tip target: {row['sampleId']}"
+                    )
+                flight_centers = [(flight_x, flight_y)]
+            else:
+                flight_centers = []
+
+            for flight_x, flight_y in flight_centers:
+                features.append(
+                    _feature_at(descriptor, difference, flight_x, flight_y)
+                )
+                labels.append(-1)
+                counts["flight_hard_negative"] += 1
         elif label == "no_new_dart":
             for center_x, center_y in _background_centers(
                 difference,
@@ -388,6 +530,7 @@ def train_tip_model(
             "limitations": [
                 "Prototype trained on a small fixture collection.",
                 "Targets in non-manually-clicked camera views are homography-derived.",
+                "Flight hard negatives are available only for manually annotated views.",
                 "No-dart fixtures contain no meaningful changed-region hard negatives.",
                 "Scores are ranking margins, not calibrated confidence.",
             ],

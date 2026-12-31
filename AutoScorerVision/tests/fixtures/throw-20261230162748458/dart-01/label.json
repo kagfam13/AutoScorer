@@ -1,0 +1,131 @@
+{
+  "dartIndex": 1,
+  "targetBoardMm": {
+    "x": 9.842251119164303,
+    "y": 104.18745114758747
+  },
+  "isMiss": false,
+  "labelSource": "manual_board",
+  "views": [
+    {
+      "cameraId": 1,
+      "beforeImage": "dart-01/before/camera-1.jpg",
+      "afterImage": "dart-01/after/camera-1.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          331,
+          520,
+          43,
+          71
+        ],
+        [
+          224,
+          687,
+          71,
+          33
+        ],
+        [
+          383,
+          430,
+          37,
+          77
+        ],
+        [
+          321,
+          591,
+          22,
+          21
+        ],
+        [
+          291,
+          699,
+          22,
+          21
+        ],
+        [
+          311,
+          616,
+          19,
+          22
+        ],
+        [
+          302,
+          638,
+          18,
+          11
+        ],
+        [
+          285,
+          669,
+          22,
+          12
+        ]
+      ]
+    },
+    {
+      "cameraId": 0,
+      "beforeImage": "dart-01/before/camera-0.jpg",
+      "afterImage": "dart-01/after/camera-0.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          795,
+          584,
+          20,
+          76
+        ],
+        [
+          793,
+          558,
+          12,
+          23
+        ],
+        [
+          791,
+          524,
+          8,
+          28
+        ]
+      ]
+    },
+    {
+      "cameraId": 3,
+      "beforeImage": "dart-01/before/camera-3.jpg",
+      "afterImage": "dart-01/after/camera-3.jpg",
+      "tipVisible": true,
+      "changeRegions": [
+        [
+          855,
+          465,
+          64,
+          104
+        ],
+        [
+          964,
+          664,
+          72,
+          56
+        ],
+        [
+          911,
+          569,
+          33,
+          41
+        ],
+        [
+          825,
+          422,
+          30,
+          41
+        ],
+        [
+          932,
+          609,
+          17,
+          11
+        ]
+      ]
+    }
+  ]
+}
